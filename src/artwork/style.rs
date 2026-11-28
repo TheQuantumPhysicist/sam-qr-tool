@@ -67,6 +67,39 @@ pub struct Logo {
     pub data: String,
     pub fraction: f64,
     pub excavate: bool,
+    pub bubble: Bubble,
+}
+
+// Plate drawn behind the logo image; strum parses the select value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::AsRefStr, strum::EnumString)]
+pub enum Bubble {
+    None,
+    Square,
+    Rounded,
+    Circle,
+}
+impl Bubble {
+    // The plate pads the logo box; the circle radius covers the box corners.
+    pub fn plate(&self, ox: f64, oy: f64, side: f64) -> Option<String> {
+        let pad = side * 0.075;
+        let (x, y, wide) = (ox - pad, oy - pad, side + 2.0 * pad);
+        match self {
+            Self::None => None,
+            Self::Square => Some(format!(
+                r##"<rect x="{x}" y="{y}" width="{wide}" height="{wide}" fill="#ffffff"/>"##
+            )),
+            Self::Rounded => Some(format!(
+                r##"<rect x="{x}" y="{y}" width="{wide}" height="{wide}" rx="{}" fill="#ffffff"/>"##,
+                wide * 0.25
+            )),
+            Self::Circle => Some(format!(
+                r##"<circle cx="{}" cy="{}" r="{}" fill="#ffffff"/>"##,
+                ox + side / 2.0,
+                oy + side / 2.0,
+                side * 0.71 + pad
+            )),
+        }
+    }
 }
 
 // A data URL under 500 KB keeps generated SVG and PDF strings bounded.

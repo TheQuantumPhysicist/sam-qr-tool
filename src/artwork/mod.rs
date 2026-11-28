@@ -1,6 +1,6 @@
 mod print;
 pub mod style;
-pub use style::{Ball, Body, EyePaint, Frame, GradientKind, Logo, Paint, Style};
+pub use style::{Ball, Body, Bubble, EyePaint, Frame, GradientKind, Logo, Paint, Style};
 
 use qrcode::{Color, EcLevel, QrCode};
 
@@ -128,11 +128,8 @@ impl Artwork {
         ));
         if let Some(logo) = &style.logo {
             let (ox, oy, side) = logo.box_on(n);
-            if !logo.excavate {
-                svg.push_str(&format!(
-                    r##"<rect x="{ox}" y="{oy}" width="{side}" height="{side}" rx="{}" fill="#ffffff"/>"##,
-                    side * 0.12
-                ));
+            if let Some(plate) = logo.bubble.plate(ox, oy, side) {
+                svg.push_str(&plate);
             }
             svg.push_str(&format!(
                 r#"<image x="{ox}" y="{oy}" width="{side}" height="{side}" href="{}"/>"#,

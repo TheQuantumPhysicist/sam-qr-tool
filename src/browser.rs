@@ -214,40 +214,68 @@ pub fn start() -> Result<(), JsValue> {
     let png_link = element::<HtmlAnchorElement>(&doc, "download-png")?;
     let pdf_link = element::<HtmlAnchorElement>(&doc, "download-pdf")?;
     let eps_link = element::<HtmlAnchorElement>(&doc, "download-eps")?;
-    let handler = Closure::<dyn FnMut()>::new(move || {
-        let doc = doc.clone();
-        let status = status.clone();
-        let preview = preview.clone();
-        let downloads = downloads.clone();
+    let run: Rc<dyn Fn()> = {
+        let (doc, status, preview, downloads) = (
+            doc.clone(),
+            status.clone(),
+            preview.clone(),
+            downloads.clone(),
+        );
         let (svg_link, png_link, pdf_link, eps_link) = (
             svg_link.clone(),
             png_link.clone(),
             pdf_link.clone(),
             eps_link.clone(),
         );
-        spawn_local(async move {
-            match generate(&doc).await {
-                Ok(exports) => {
-                    // Only validated colors, numeric coordinates, and validated
-                    // data-URL images enter this markup.
-                    preview.set_inner_html(&exports.markup);
-                    svg_link.set_href(&exports.svg);
-                    png_link.set_href(&exports.png);
-                    pdf_link.set_href(&exports.pdf);
-                    eps_link.set_href(&exports.eps);
-                    downloads.set_hidden(false);
-                    status.set_text_content(Some("QR code ready."));
+        Rc::new(move || {
+            let (doc, status, preview, downloads) = (
+                doc.clone(),
+                status.clone(),
+                preview.clone(),
+                downloads.clone(),
+            );
+            let (svg_link, png_link, pdf_link, eps_link) = (
+                svg_link.clone(),
+                png_link.clone(),
+                pdf_link.clone(),
+                eps_link.clone(),
+            );
+            spawn_local(async move {
+                match generate(&doc).await {
+                    Ok(exports) => {
+                        // Only validated colors, numeric coordinates, and
+                        // validated data-URL images enter this markup.
+                        preview.set_inner_html(&exports.markup);
+                        svg_link.set_href(&exports.svg);
+                        png_link.set_href(&exports.png);
+                        pdf_link.set_href(&exports.pdf);
+                        eps_link.set_href(&exports.eps);
+                        downloads.set_hidden(false);
+                        status.set_text_content(Some("QR code ready."));
+                    }
+                    Err(error) => {
+                        preview.set_text_content(None);
+                        downloads.set_hidden(true);
+                        status.set_text_content(error.as_string().as_deref());
+                    }
                 }
-                Err(error) => {
-                    preview.set_text_content(None);
-                    downloads.set_hidden(true);
-                    status.set_text_content(error.as_string().as_deref());
-                }
+            });
+        })
+    };
+    listen(&button, "click", {
+        let run = run.clone();
+        move || run()
+    })?;
+    // Releasing the slider refreshes the exports once a QR exists; before
+    // that the resolution simply applies to the next Create click.
+    let size = element::<HtmlInputElement>(&doc, "size")?;
+    listen(&size, "change", {
+        let (run, downloads) = (run.clone(), downloads.clone());
+        move || {
+            if downloads.get_attribute("hidden").is_none() {
+                run();
             }
-        });
-    });
-    button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref())?;
-    // The button and its handler live for the lifetime of this document.
-    handler.forget();
+        }
+    })?;
     Ok(())
 }

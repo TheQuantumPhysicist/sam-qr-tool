@@ -167,6 +167,7 @@ fn styled_svg() {
             data: "data:image/png;base64,AAAA".into(),
             fraction: 0.2,
             excavate: true,
+            bubble: Bubble::None,
         }),
         ..Style::classic("#102030", "#ffffff")
     };
@@ -178,6 +179,7 @@ fn styled_svg() {
             data: "data:image/png;base64,AAAA".into(),
             fraction: 0.2,
             excavate: false,
+            bubble: Bubble::Rounded,
         }),
         ..Style::classic("#102030", "#ffffff")
     };
@@ -194,7 +196,8 @@ fn styled_svg() {
                 logo: Some(Logo {
                     data: "not-a-url".into(),
                     fraction: 0.2,
-                    excavate: true
+                    excavate: true,
+                    bubble: Bubble::None
                 }),
                 ..plain
             }

@@ -36,7 +36,6 @@
       <label>QR code type<select id="kind"></select></label>
       <div id="fields"></div>
       <div class="export">
-        <label>Resolution (pixels)<input id="size" type="number" min="64" max="4096" value="1024"></label>
         <button id="generate" type="button">Create QR code</button>
       </div>
     </section>
@@ -67,6 +66,7 @@
         <label>Logo image<input id="logo-file" type="file" accept="image/*"></label>
         <input id="logo-data" type="hidden">
         <label>Logo size<input id="logo-size" type="range" min="10" max="35" value="22"></label>
+        <label>Logo style<select id="logo-style"><option>None</option><option>Square</option><option>Rounded</option><option>Circle</option></select></label>
         <label>Clear modules behind logo<input id="logo-clear" type="checkbox" checked></label>
         <button id="logo-remove" type="button" class="chip">Remove logo</button>
         <img id="logo-preview" hidden alt="Logo preview">
@@ -77,6 +77,12 @@
       <h2>Preview</h2>
       <div id="preview"></div>
       <p role="status" id="status"></p>
+      <label class="size-field">Resolution (pixels)<output id="size-value">1024 Px</output></label>
+      <div class="size-row">
+        <span>Low Quality</span>
+        <input id="size" type="range" min="64" max="4096" value="1024">
+        <span>High Quality</span>
+      </div>
       <div id="downloads" hidden>
         <a id="download-svg" download="sam-qr-tool.svg">Download SVG</a>
         <a id="download-png" download="sam-qr-tool.png">Download PNG</a>

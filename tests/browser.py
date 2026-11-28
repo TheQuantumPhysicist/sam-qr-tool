@@ -34,6 +34,8 @@ def verify(base, origin):
                 if(!find('downloads').hidden)throw Error('downloads visible without a QR code');
                 find('payload').value = 'Local browser check';
                 find('ink').value = '#203040'; find('size').value = '768';
+                find('size').dispatchEvent(new Event('input'));
+                if(find('size-value').textContent !== '768 Px')throw Error('size readout missing');
                 find('generate').click();
                 if(!await wait(()=>document.querySelector('#preview svg') && !find('downloads').hidden))return {error: find('status').textContent};
                 const output = {svg: document.querySelector('#preview svg').outerHTML,
@@ -51,7 +53,27 @@ def verify(base, origin):
         assert result["pngHref"].startswith("data:image/png;base64,")
         assert urllib.parse.unquote(result["pdfHref"].split(",", 1)[1]).startswith("%PDF")
         assert urllib.parse.unquote(result["epsHref"].split(",", 1)[1]).startswith("%!PS")
-        print("PASS: WASM startup, payload, color, size, SVG preview, all four exports, invalid input")
+        result = request(url + "/execute/async", {'script': '''
+            const done = arguments[0], find = id => document.getElementById(id);
+            const wait = async f => {for(let n=0;n<100;n++){if(f())return true;await new Promise(r=>setTimeout(r,40));}return false;};
+            (async()=>{
+                // A slider release without a QR only arms the next Create click.
+                find('size').dispatchEvent(new Event('change'));
+                if(!find('downloads').hidden || find('preview').firstChild)throw Error('slider generated without content');
+                find('payload').value = 'Local browser check';
+                find('generate').click();
+                if(!await wait(()=>document.querySelector('#preview svg') && !find('downloads').hidden))throw Error(find('status').textContent);
+                find('size').value = '2048';
+                find('size').dispatchEvent(new Event('input'));
+                if(find('size-value').textContent !== '2048 Px')throw Error('readout did not follow the slider');
+                const old = find('download-svg').href;
+                find('size').dispatchEvent(new Event('change'));
+                for(let n=0;n<100;n++){if(find('download-svg').href !== old)break;await new Promise(r=>setTimeout(r,40));}
+                return find('download-svg').href;
+            })().then(done, e => done(String(e)));
+        ''', 'args': []})
+        assert 'width="2048"' in urllib.parse.unquote(result), result
+        print('PASS: releasing the resolution slider refreshes all four downloads live')
         result = request(url + "/execute/async", {"script": """
             const [svg, done] = arguments;
             const el = id => document.getElementById(id);
@@ -105,12 +127,13 @@ def verify(base, origin):
                 el('templates').children[1].click();await wait(()=>document.querySelector('#preview svg linearGradient'));
                 // rqrr only detects square eyes, so verify scanability with them.
                 el('frame').value='Square';el('ball').value='Square';
-                el('gallery').firstElementChild.click();el('logo-clear').checked=true;el('size').value='512';
+                el('gallery').firstElementChild.click();el('logo-clear').checked=true;el('logo-style').value='Circle';el('size').value='512';
                 const old=el('download-png').href;el('generate').click();
                 for(let n=0;n<200;n++){if(el('download-png').href&&el('download-png').href!==old)break;await new Promise(r=>setTimeout(r,40));}
                 await wait(()=>document.querySelector('#preview svg image'));
                 const svg=document.querySelector('#preview svg');
                 if(!svg.outerHTML.includes('fill="#123456"'))throw Error('Custom eye color missing');
+                if(!svg.outerHTML.includes('<circle'))throw Error('Logo bubble missing');
                 const blob=await(await fetch(el('download-png').href)).blob();
                 const data=new DataTransfer();data.items.add(new File([blob],'styled.png',{type:'image/png'}));
                 el('scan-file').files=data.files;el('scan-file').dispatchEvent(new Event('change'));
