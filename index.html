@@ -33,11 +33,8 @@
     <section aria-label="Content">
       <h2>Create</h2>
       <label id="text-field">Text or URL<textarea id="payload" rows="4" required></textarea></label>
-      <details id="advanced" class="sub">
-        <summary>More content types</summary>
-        <label>QR code type<select id="kind"></select></label>
-        <div id="fields"></div>
-      </details>
+      <label>QR code type<select id="kind"></select></label>
+      <div id="fields"></div>
       <div class="export">
         <label>Resolution (pixels)<input id="size" type="number" min="64" max="4096" value="1024"></label>
         <button id="generate" type="button">Create QR code</button>

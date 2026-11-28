@@ -143,6 +143,16 @@ def verify(base, origin):
         ''', 'args': []})
         assert result == 'pass', result
         print('PASS: corner theme button cycles system, light, dark')
+        request(url + '/execute/sync', {'script': "document.getElementById('theme-toggle').click(); return 1", 'args': []})
+        request(url + '/url', {'url': origin})
+        result = request(url + '/execute/sync', {'script': '''
+            const root = document.documentElement, btn = document.getElementById('theme-toggle');
+            const shown = ['icon-system','icon-light','icon-dark'].filter(c => getComputedStyle(document.querySelector('#theme-toggle .'+c)).display !== 'none').join();
+            return [root.dataset.theme || 'none', shown, btn.title].join('|');
+        ''', 'args': []})
+        assert result == 'light|icon-light|Theme: light', result
+        request(url + '/execute/sync', {'script': "document.getElementById('theme-toggle').click();document.getElementById('theme-toggle').click(); return 1", 'args': []})
+        print('PASS: theme choice persists in local storage across reload')
         request(url + '/goog/cdp/execute', {'cmd': 'Emulation.setEmulatedMedia', 'params': {'features': [{'name': 'prefers-color-scheme', 'value': 'dark'}]}})
         result = request(url + '/execute/sync', {'script': 'return getComputedStyle(document.body).backgroundColor', 'args': []})
         assert result in ('rgb(15, 21, 27)', 'rgba(15, 21, 27, 1)'), result
@@ -165,6 +175,9 @@ def verify(base, origin):
                     if(box.left < 0 || box.right > vw + 1)throw Error('clipped: '+id);
                 };
                 document.getElementById('tab-create').click();
+                document.getElementById('payload').value = 'Mobile check';
+                document.getElementById('generate').click();
+                for(let n=0;n<100;n++){if(document.querySelector('#preview svg') && !document.getElementById('downloads').hidden)break;await new Promise(r=>setTimeout(r,40));}
                 for(const id of ['tab-scan','payload','generate','download-svg','preview','body','frame'])visible(id);
                 document.getElementById('tab-scan').click();
                 for(const id of ['tab-create','camera-toggle','scan-file'])visible(id);

@@ -112,7 +112,8 @@ fn theme(doc: &Document) -> Result<(), JsValue> {
         .as_ref()
         .and_then(|s| s.get_item("theme").ok().flatten());
     match saved.as_deref() {
-        // Only light and dark are ever stored; other values fall back to system.
+        // Only light and dark are ever applied; a stored system choice (or
+        // anything else) means follow the system preference.
         Some(mode @ ("light" | "dark")) => root.set_attribute("data-theme", mode)?,
         _ => root.remove_attribute("data-theme")?,
     }
@@ -136,10 +137,10 @@ fn theme(doc: &Document) -> Result<(), JsValue> {
                 .remove_attribute("data-theme")
                 .expect("data-theme removes"),
         }
-        // Persistence is best effort; privacy modes may refuse storage while
-        // the mode still applies to the live document.
-        if let (Some(s), Some(value)) = (storage, next) {
-            let _ = s.set_item("theme", value);
+        // Persist every mode, including system, so a reload restores it.
+        // Storage may refuse in privacy modes; the mode still applies live.
+        if let Some(s) = storage {
+            let _ = s.set_item("theme", next.unwrap_or("system"));
         }
         tip(root, button);
     })?;
