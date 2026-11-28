@@ -1,0 +1,106 @@
+:root {
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light dark;
+  --bg: light-dark(#f2f6f8, #0f151b);
+  --card: light-dark(#ffffff, #1a222b);
+  --text: light-dark(#16232e, #e8eef3);
+  --muted: light-dark(#5b6b7a, #9db0c0);
+  --border: light-dark(#d9e2ea, #2a3641);
+  --field: light-dark(#ffffff, #223040);
+  --accent: light-dark(#0d9488, #2dd4bf);
+  --accent-hover: light-dark(#0f766e, #5eead4);
+  --accent-ink: light-dark(#ffffff, #06231f);
+  --ring: light-dark(rgba(13, 148, 136, 0.3), rgba(45, 212, 191, 0.35));
+}
+/* The corner button writes data-theme; absence means "follow the system". */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  padding: 0.8rem clamp(1rem, 5vw, 4rem);
+  background: var(--card); border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; letter-spacing: 0.14em; font-size: 0.82rem; color: var(--accent); }
+main {
+  max-width: 68rem; margin: auto; padding: clamp(1rem, 4vw, 2.5rem);
+  display: flex; flex-direction: column; gap: 1.25rem;
+}
+.panel {
+  display: grid; grid-template-columns: 1fr; gap: 1.25rem;
+}
+@media (min-width: 60rem) {
+  /* Exactly three centered columns: Create, Design, Preview. */
+  #panel-create { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.panel.single { grid-template-columns: 1fr; }
+#tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.75rem; }
+#tabs button { padding: 0.8rem; font-size: 1.02rem; }
+#tabs button[aria-selected="false"] { background: var(--field); color: var(--text); border: 1px solid var(--border); }
+#tabs button[aria-selected="false"]:hover { background: var(--field); border-color: var(--accent); }
+.hero { text-align: center; padding: 1.5rem 0 0.5rem; }
+.hero h1 { margin: 0 0 0.35rem; font-size: clamp(1.7rem, 4vw, 2.4rem); }
+.hero p { margin: 0; color: var(--muted); }
+section, details {
+  background: var(--card); border: 1px solid var(--border); border-radius: 1rem;
+  padding: 1.25rem; box-shadow: 0 1px 2px light-dark(rgba(15, 35, 60, 0.06), rgba(0, 0, 0, 0.4)),
+    0 8px 24px light-dark(rgba(15, 35, 60, 0.07), rgba(0, 0, 0, 0.3));
+}
+h2, summary { margin: 0 0 1rem; font-size: 1.1rem; font-weight: 700; }
+h2 { text-align: center; font-size: 1.35rem; }
+#text-field { text-align: center; }
+#text-field textarea { text-align: start; }
+summary { list-style: none; cursor: pointer; user-select: none; display: flex; justify-content: space-between; align-items: center; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; color: var(--accent); font-size: 1.3rem; font-weight: 400; }
+details[open] summary::after { content: "−"; }
+label { display: block; margin-bottom: 0.8rem; font-weight: 600; font-size: 0.92rem; }
+.hint { margin: -0.4rem 0 0.8rem; color: var(--muted); font-size: 0.82rem; }
+.sub { border: 0; padding: 0; box-shadow: none; background: none; }
+.sub summary { font-size: 0.92rem; font-weight: 600; color: var(--accent); justify-content: flex-start; gap: 0.4rem; }
+textarea, select, input {
+  display: block; max-width: 100%; font: inherit; color: var(--text);
+  background: var(--field); border: 1px solid var(--border); border-radius: 0.5rem;
+}
+textarea, select, input:not([type=color]):not([type=checkbox]):not([type=range]) { width: 100%; padding: 0.55rem; }
+select, input[type=file] { cursor: pointer; }
+textarea:focus-visible, input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring);
+}
+input[type=color] { width: 2.8rem; height: 2.8rem; padding: 0.15rem; }
+input[type=checkbox], input[type=range] { accent-color: var(--accent); }
+input[type=checkbox] { width: 1rem; height: 1rem; }
+.export { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end; margin-bottom: 0; }
+.export label { flex: 1 1 9rem; margin-bottom: 0; }
+.export button { flex: 2 1 14rem; padding: 0.75rem 1.25rem; font-size: 1.05rem; }
+button, a {
+  display: inline-block; font: inherit; font-weight: 600; color: var(--accent-ink);
+  background: var(--accent); border: 0; border-radius: 0.5rem;
+  padding: 0.6rem 1.1rem; cursor: pointer; text-decoration: none;
+}
+button:hover, a:hover { background: var(--accent-hover); }
+button:active { transform: translateY(1px); }
+.chip {
+  background: var(--field); color: var(--text); border: 1px solid var(--border);
+  padding: 0.3rem 0.7rem; border-radius: 2rem; font-weight: 500; font-size: 0.9rem;
+}
+#theme-toggle { display: inline-flex; align-items: center; padding: 0.45rem; }
+/* The visible icon mirrors the current mode: system, light, or dark. */
+#theme-toggle svg { display: none; }
+:root:not([data-theme]) #theme-toggle .icon-system { display: block; }
+:root[data-theme="light"] #theme-toggle .icon-light { display: block; }
+:root[data-theme="dark"] #theme-toggle .icon-dark { display: block; }
+#downloads:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.5rem; }
+#downloads .hint { flex-basis: 100%; text-align: center; margin: 0; }
+#gallery, #templates { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.8rem; }
+#gallery img { width: 1.7rem; height: 1.7rem; display: block; }
+#logo-preview { width: 3rem; height: 3rem; object-fit: contain; margin-bottom: 0.8rem; }
+#preview svg { display: block; width: 100%; height: auto; }
+[role=status] { min-height: 1.4em; margin: 0.6rem 0; color: var(--muted); font-size: 0.9rem; }
+#scan-result { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.or { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0; color: var(--muted); font-size: 0.8rem; font-weight: 700; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+#camera { width: 100%; margin-top: 0.8rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--bg); }
+/* Last so it wins ties with class rules like .panel { display: grid }. */
+[hidden] { display: none; }

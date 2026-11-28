@@ -1,0 +1,16 @@
+/target
+/dist
+CODEMAP.md
+/TRACKS.md
+/HANDOFF.md
+
+*.md
+!README.md
+!LICENSE.md
+!INVARIANTS.md
+!DESIGN.md
+*/CLAUDE.md
+.agents/
+.claude/
+.claude*
+.pi*
