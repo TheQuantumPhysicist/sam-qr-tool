@@ -3,7 +3,8 @@
 # Locally and in CI; see HANDOFF.md for the Podman socket setup on macOS.
 set -e
 repo=docker.io/selenium/standalone-chromium
-digest=sha256:0b6ec3db9dd0ed445c1faabec4ae11c6e97fb65bc5ef0cbcafd8ecf61dbbc58c
+# The manifest-LIST digest: covers linux/amd64 (CI) and linux/arm64 (macOS).
+digest=sha256:63b48b7cfab51ae3604bd11f83d62146961f707bebbce4f98ac542e0be29b645
 runtime=${CONTAINER_RUNTIME:-docker}
 exec "$runtime" run --rm --pull=missing --network=none \
   -v "$PWD/dist:/site:ro" \
