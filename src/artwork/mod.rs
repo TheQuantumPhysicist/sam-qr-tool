@@ -8,13 +8,6 @@ pub struct Artwork {
     matrix: QrCode,
 }
 
-fn color_ok(color: &str) -> bool {
-    match color.strip_prefix('#') {
-        Some(rgb) => rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()),
-        None => false,
-    }
-}
-
 // Module coordinates carry the four-module quiet zone offset.
 impl Artwork {
     pub fn new(payload: &str) -> Result<Self, &'static str> {
@@ -56,18 +49,18 @@ impl Artwork {
     pub fn svg(&self, pixels: u32, style: &Style) -> Result<String, &'static str> {
         self.validate_size(pixels)?;
         let ink = style.paint.color();
-        if !color_ok(ink) {
+        if !style::color_ok(ink) {
             return Err("Choose six-digit hexadecimal colors.");
         }
         let eye_color = match &style.eyes {
             EyePaint::Same => ink,
             EyePaint::Solid(color) => color,
         };
-        if !color_ok(eye_color) {
+        if !style::color_ok(eye_color) {
             return Err("Choose six-digit hexadecimal colors.");
         }
         if let Some(paper) = &style.paper
-            && !color_ok(paper)
+            && !style::color_ok(paper)
         {
             return Err("Choose six-digit hexadecimal colors.");
         }

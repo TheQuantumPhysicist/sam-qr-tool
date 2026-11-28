@@ -256,7 +256,11 @@ pub fn start() -> Result<(), JsValue> {
                     Err(error) => {
                         preview.set_text_content(None);
                         downloads.set_hidden(true);
-                        status.set_text_content(error.as_string().as_deref());
+                        // DOMException-style errors carry no string; Debug keeps them visible.
+                        let message = error
+                            .as_string()
+                            .unwrap_or_else(|| format!("Render failed: {error:?}"));
+                        status.set_text_content(Some(&message));
                     }
                 }
             });

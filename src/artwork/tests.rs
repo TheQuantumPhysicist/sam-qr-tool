@@ -3,7 +3,10 @@ use randomness::{ChaCha20Rng, RngExt, SeedableRng, make_true_rng};
 use rstest::rstest;
 use std::collections::HashSet;
 
-// Renders the classic PDF and EPS through ghostscript and decodes the raster.
+// Skipped by default because the rasterization needs the ghostscript (gs)
+// binary; restored to a plain test whenever gs is present by running
+// `cargo nextest run --all -- --ignored` (CI does exactly that).
+// TODO(ci-gs): make gs a hard CI dependency and drop the ignore.
 #[test]
 #[ignore = "requires the ghostscript (gs) binary"]
 fn print_render_check() {
@@ -50,6 +53,7 @@ fn print_render_check() {
             "{name} must decode after rasterization"
         );
     }
+    // Cleanup only: a leftover temp dir must not fail an otherwise green read.
     let _ = std::fs::remove_dir_all(&dir);
 }
 

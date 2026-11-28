@@ -1,3 +1,5 @@
+pub mod scan;
+
 use rqrr::PreparedImage;
 
 /// A finder pattern was detected but error correction failed: the scanner
@@ -29,8 +31,6 @@ pub fn rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Option<String>, &'
     }
     if damaged { Err(UNREADABLE) } else { Ok(None) }
 }
-
-pub mod scan;
 
 #[cfg(test)]
 mod tests;

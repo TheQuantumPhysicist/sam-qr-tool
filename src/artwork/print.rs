@@ -2,10 +2,10 @@ use super::{Artwork, style::Style};
 use std::fmt::Write;
 
 fn rgb(color: &str) -> Result<String, &'static str> {
-    let raw = color.strip_prefix('#').ok_or("Invalid color")?;
-    if raw.len() != 6 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !super::style::color_ok(color) {
         return Err("Invalid color");
     }
+    let raw = color.strip_prefix('#').ok_or("Invalid color")?;
     let value = u32::from_str_radix(raw, 16).map_err(|_| "Invalid color")?;
     Ok([16, 8, 0]
         .map(|s| format!("{:.7}", f64::from((value >> s) & 255) / 255.))
@@ -19,7 +19,7 @@ impl Artwork {
         let ink = style.paint.color().to_owned();
         let paper = style.paper.clone().unwrap_or_else(|| "#ffffff".into());
         for color in [&ink, &paper] {
-            if !super::color_ok(color) {
+            if !super::style::color_ok(color) {
                 return Err("Choose six-digit hexadecimal colors.");
             }
         }

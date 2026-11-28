@@ -37,6 +37,15 @@ fn only_chars(text: &str, allowed: &str) -> bool {
     text.bytes().all(|b| allowed.as_bytes().contains(&b))
 }
 
+// ASCII-case-insensitive prefix test that cannot panic: a multi-byte char
+// straddling the cut is simply a non-match, never a slice panic.
+fn ascii_prefix_matches(line: &str, prefix: &str) -> bool {
+    match line.as_bytes().get(..prefix.len()) {
+        Some(bytes) => bytes.eq_ignore_ascii_case(prefix.as_bytes()),
+        None => false,
+    }
+}
+
 /// Classify a scanned string. Open-ended text input: every unmatched shape
 /// falls through to plain text.
 pub fn classify(text: &str) -> Scanned {
@@ -72,6 +81,17 @@ pub fn classify(text: &str) -> Scanned {
     if lower.starts_with("tel:") {
         return Scanned::new("Phone number", trimmed["tel:".len()..].trim().to_owned());
     }
+    if lower.starts_with("sms:") {
+        // The encoder emits sms:{number}?body={message}.
+        let (number, params) = query(&trimmed["sms:".len()..]);
+        let mut summary = vec![format!("to {number}")];
+        for (key, value) in &params {
+            if key == "body" {
+                summary.push(format!("message {value}"));
+            }
+        }
+        return Scanned::new("SMS message", summary.join("; "));
+    }
     if lower.starts_with("smsto:") {
         let rest = &trimmed["smsto:".len()..];
         return match rest.split_once(':') {
@@ -96,7 +116,7 @@ pub fn classify(text: &str) -> Scanned {
     if upper.starts_with("MECARD:") {
         // MeCard fields are ';'-separated segments; N: holds the name.
         for segment in trimmed["MECARD:".len()..].split(';') {
-            if segment.len() >= 2 && segment[..2].eq_ignore_ascii_case("N:") {
+            if ascii_prefix_matches(segment, "N:") {
                 return Scanned::new("Contact card", segment[2..].to_owned());
             }
         }
@@ -196,11 +216,10 @@ fn wifi(rest: &str) -> Scanned {
     Scanned::new("Wi-Fi network", summary.join("; "))
 }
 
-// First line matching the prefix decides the summary; used for vCalendar and
-// MeCard.
+// First line matching the prefix decides the summary; used for vCalendar.
 fn summary_line(text: &str, prefix: &str, kind: &str) -> Scanned {
     for line in text.lines() {
-        if line.len() >= prefix.len() && line[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        if ascii_prefix_matches(line, prefix) {
             let value = line[prefix.len()..].trim();
             return Scanned::new(kind, value.replace(',', ", "));
         }
@@ -212,10 +231,10 @@ fn vcard(text: &str) -> Scanned {
     // FN: is the display name; N: (family;given) is the fallback.
     let mut name = None;
     for line in text.lines() {
-        if line.len() >= 3 && line[..3].eq_ignore_ascii_case("FN:") {
+        if ascii_prefix_matches(line, "FN:") {
             return Scanned::new("Contact card", line[3..].trim().to_owned());
         }
-        if name.is_none() && line.len() >= 2 && line[..2].eq_ignore_ascii_case("N:") {
+        if name.is_none() && ascii_prefix_matches(line, "N:") {
             name = Some(
                 line[2..]
                     .trim()

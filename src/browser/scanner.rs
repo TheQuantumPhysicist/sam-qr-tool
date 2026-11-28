@@ -316,22 +316,42 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
                     JsFuture::from(v.window.create_image_bitmap_with_blob(&file)?)
                         .await?
                         .dyn_into()?;
-                let attempt = frame_attempts(bitmap.width(), bitmap.height()).remove(0);
-                let res = v.scan(&attempt, |ctx| {
-                    ctx.draw_image_with_image_bitmap_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-                        &bitmap,
-                        f64::from(attempt.source_x),
-                        f64::from(attempt.source_y),
-                        f64::from(attempt.source_w),
-                        f64::from(attempt.source_h),
-                        0.,
-                        0.,
-                        f64::from(attempt.canvas_w),
-                        f64::from(attempt.canvas_h),
-                    )
-                });
+                // The same magnified-crop plan as the camera: small codes in
+                // large uploaded images decode on the crop attempts.
+                let mut found = None;
+                let mut last_error = None;
+                for attempt in frame_attempts(bitmap.width(), bitmap.height()) {
+                    match v.scan(&attempt, |ctx| {
+                        ctx.draw_image_with_image_bitmap_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                            &bitmap,
+                            f64::from(attempt.source_x),
+                            f64::from(attempt.source_y),
+                            f64::from(attempt.source_w),
+                            f64::from(attempt.source_h),
+                            0.,
+                            0.,
+                            f64::from(attempt.canvas_w),
+                            f64::from(attempt.canvas_h),
+                        )
+                    }) {
+                        Ok(Some(text)) => {
+                            found = Some(text);
+                            break;
+                        }
+                        Ok(None) => (),
+                        Err(e) => {
+                            last_error.get_or_insert(e);
+                        }
+                    }
+                }
                 bitmap.close();
-                res
+                match found {
+                    Some(text) => Ok(Some(text)),
+                    None => match last_error {
+                        Some(e) => Err(e),
+                        None => Ok(None),
+                    },
+                }
             }
             .await;
             match result {

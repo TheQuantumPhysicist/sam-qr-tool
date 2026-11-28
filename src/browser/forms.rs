@@ -445,6 +445,8 @@ pub fn mount(doc: &Document) -> Result<(), JsValue> {
     }
     // Gradient second color only matters for a gradient fill.
     let gradient = element::<HtmlSelectElement>(doc, "gradient")?;
+    let _ = element::<HtmlInputElement>(doc, "ink2")
+        .map(|ink2| ink2.set_disabled(gradient.value() == "None"));
     let gradient2 = gradient.clone();
     let doc2 = doc.clone();
     let listener = Closure::<dyn FnMut()>::new(move || {
@@ -528,6 +530,8 @@ pub fn mount(doc: &Document) -> Result<(), JsValue> {
                 set(&doc2, "gradient", gradient)?;
                 set(&doc2, "ink", ink)?;
                 set(&doc2, "ink2", ink2)?;
+                let _ = element::<HtmlInputElement>(&doc2, "ink2")
+                    .map(|ink2| ink2.set_disabled(*gradient == "None"));
                 element::<web_sys::HtmlElement>(&doc2, "generate")?.click();
                 Ok(())
             })();

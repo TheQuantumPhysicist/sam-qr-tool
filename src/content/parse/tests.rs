@@ -1,4 +1,6 @@
 use super::classify;
+use randomness::{ChaCha20Rng, RngExt, SeedableRng, make_true_rng};
+use rstest::rstest;
 
 fn kind_of(text: &str) -> String {
     classify(text).kind
@@ -77,7 +79,8 @@ fn bare_address_shapes_recognized() {
         kind_of("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"),
         "Solana address"
     );
-    // Case-sensitivity: an all-lowercase base58 string is not a legacy address.
+    // Rejected by length (under 26) and the embedded space; note base58
+    // includes lowercase, so length and the leading digit carry the shape.
     assert_eq!(kind_of("33jmhsvwy zfmq"), "Plain text");
     // Wrong lengths fall through.
     assert_eq!(kind_of("3short"), "Plain text");
@@ -134,4 +137,44 @@ fn email_phone_sms_location() {
     assert_eq!(sms.summary, "to +15551234567; hello there");
     assert_eq!(kind_of("geo:52.1,4.9"), "Map location");
     assert_eq!(summary_of("geo:52.1,4.9"), "52.1,4.9");
+}
+
+#[rstest]
+#[case(1)]
+#[case(2)]
+#[case(make_true_rng().random())]
+#[trace]
+fn randomized_input_never_panics(#[case] seed: u64) {
+    // Open input space: any byte soup must classify into a known kind without
+    // panicking, especially multi-byte chars across the prefix-cut indexes.
+    let pieces = [
+        "BEGIN:VCARD\r\n",
+        "BEGIN:VCALENDAR\r\n",
+        "MECARD:",
+        "WIFI:S:",
+        "bitcoin:",
+        "monero:",
+        "FN:",
+        "N:",
+        "SUMMARY:",
+        "\u{e9}",
+        "\u{20ac}",
+        ":",
+        ";",
+        "?",
+        "3",
+        "bc1",
+        "a",
+    ];
+    let mut rng = ChaCha20Rng::seed_from_u64(seed);
+    for _ in 0..64 {
+        let mut text = String::new();
+        for _ in 0..(rng.random::<u64>() % 24) {
+            let pick = usize::try_from(rng.random::<u64>() % u64::try_from(pieces.len()).unwrap())
+                .unwrap();
+            text.push_str(pieces[pick]);
+        }
+        let scanned = classify(&text);
+        assert!(!scanned.kind.is_empty(), "kind always present for {text:?}");
+    }
 }

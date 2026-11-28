@@ -165,8 +165,10 @@ fn damaged_pattern_is_unreadable_not_invisible() {
     // the pattern, error correction fails, and the scanner must know the
     // difference so it can tell the user to hold steady.
     let mut frame = code_frame("Sam QR damaged", 1024, 1024, 600, (212, 212), 0);
-    // White out a horizontal band through the middle of the code: over half
-    // the data modules, beyond error correction level H recovery.
+    // White out a horizontal band through the middle of the code: it erases
+    // about a third of the data modules, just past level H recovery, so the
+    // finders stay detectable while the payload is lost. If a future rqrr
+    // decodes it, shrink the band further.
     let top = 212u32 + 300;
     for y in top..top + 120 {
         for x in 300u32..724 {

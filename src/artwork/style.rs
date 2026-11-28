@@ -137,18 +137,19 @@ impl Style {
     }
 }
 
+// The single color validator for every rendered format (svg, pdf, eps).
+pub fn color_ok(color: &str) -> bool {
+    match color.strip_prefix('#') {
+        Some(rgb) => rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => false,
+    }
+}
+
 pub fn valid_logo(data: &str) -> Result<(), &'static str> {
     if data.starts_with("data:image/") && !data.contains('"') && data.len() <= MAX_LOGO_DATA {
         Ok(())
     } else {
         Err("Use an image file up to 500 KB for the logo.")
-    }
-}
-
-fn color_ok(color: &str) -> bool {
-    match color.strip_prefix('#') {
-        Some(rgb) => rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()),
-        None => false,
     }
 }
 

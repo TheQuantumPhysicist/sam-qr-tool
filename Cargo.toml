@@ -15,6 +15,11 @@ strum = { version = "0.27", features = ["derive"] }
 [profile.dev]
 panic = "abort"
 
+# Unoptimized rqrr makes camera decoding in `trunk serve` take seconds per
+# frame; dependencies stay optimized while the app crate keeps fast builds.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 panic = "abort"
 

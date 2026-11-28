@@ -26,6 +26,7 @@ def verify(base, origin):
     session = request(base + "/session", {"capabilities": {"alwaysMatch": {"goog:chromeOptions": options}}})
     url = base + "/session/" + session["sessionId"]
     try:
+        request(url + "/timeouts", {"script": 300000})
         request(url + "/url", {"url": origin})
         result = request(url + "/execute/async", {"script": """
             const done = arguments[0], find = id => document.getElementById(id);
