@@ -1,0 +1,137 @@
+use super::classify;
+
+fn kind_of(text: &str) -> String {
+    classify(text).kind
+}
+
+fn summary_of(text: &str) -> String {
+    classify(text).summary
+}
+
+#[test]
+fn website_and_plain_text() {
+    assert_eq!(kind_of("https://example.com/pay?x=1"), "Website");
+    assert_eq!(kind_of("http://insecure.example"), "Website");
+    assert_eq!(summary_of("https://example.com"), "");
+    assert_eq!(kind_of("hello world"), "Plain text");
+    assert_eq!(kind_of("  padded text  "), "Plain text");
+    assert_eq!(kind_of(""), "Plain text");
+}
+
+#[test]
+fn payment_schemes_carry_the_address_and_fields() {
+    let scanned = classify("bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH?amount=0.001&label=tip");
+    assert_eq!(scanned.kind, "Bitcoin payment request");
+    assert_eq!(
+        scanned.summary,
+        "address 1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH; amount 0.001; label tip"
+    );
+    let monero = classify("monero:4A5B6C7D8E?tx_amount=12.5");
+    assert_eq!(monero.kind, "Monero payment request");
+    assert!(monero.summary.contains("amount 12.5"));
+    assert_eq!(
+        kind_of("ethereum:0xabc?value=100"),
+        "Ethereum payment request"
+    );
+    assert_eq!(
+        kind_of("solana:9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"),
+        "Solana payment request"
+    );
+    assert_eq!(
+        kind_of("bitcoincash:qqqqqq"),
+        "Bitcoin Cash payment request"
+    );
+    assert_eq!(kind_of("litecoin:LY1abc"), "Litecoin payment request");
+    // Address case must survive: base58 is case-sensitive.
+    let raw = "bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH";
+    assert_eq!(
+        classify(raw).summary,
+        "address 1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"
+    );
+    // Unknown query keys are ignored, not shown.
+    let scanned = classify("bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH?extra=1");
+    assert_eq!(
+        scanned.summary,
+        "address 1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"
+    );
+}
+
+#[test]
+fn bare_address_shapes_recognized() {
+    // The user's screenshot case: a raw legacy Bitcoin address, no scheme.
+    assert_eq!(
+        kind_of("33JmhSVWYZfmyqoJYatWCwSfqAVLQdXXGW"),
+        "Bitcoin address"
+    );
+    assert_eq!(
+        kind_of("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"),
+        "Bitcoin address"
+    );
+    assert_eq!(
+        kind_of("0x71C7656EC7ab88b098defB751B7401B5f6d8976F"),
+        "Ethereum address"
+    );
+    let monero = format!("4{}B", "A".repeat(93));
+    assert_eq!(kind_of(&monero), "Monero address");
+    assert_eq!(
+        kind_of("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"),
+        "Solana address"
+    );
+    // Case-sensitivity: an all-lowercase base58 string is not a legacy address.
+    assert_eq!(kind_of("33jmhsvwy zfmq"), "Plain text");
+    // Wrong lengths fall through.
+    assert_eq!(kind_of("3short"), "Plain text");
+    assert_eq!(kind_of("0x123"), "Plain text");
+}
+
+#[test]
+fn wifi_fields_parse_with_escapes() {
+    let scanned = classify("WIFI:T:WPA;S:My Net;P:pass;H:false;;");
+    assert_eq!(scanned.kind, "Wi-Fi network");
+    assert_eq!(scanned.summary, "SSID My Net; security WPA; password pass");
+    // Escaped separators stay inside the value.
+    let scanned = classify(r"WIFI:T:WPA;S:back\;yard;P:pa\;ss;;");
+    assert_eq!(
+        scanned.summary,
+        r"SSID back;yard; security WPA; password pa;ss"
+    );
+    // Open networks have no password field.
+    assert_eq!(
+        classify("WIFI:T:nopass;S:Free;;").summary,
+        "SSID Free; security nopass"
+    );
+}
+
+#[test]
+fn contact_and_calendar_payloads() {
+    let vcard = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\nN:Lovelace;Ada;;;\r\nEND:VCARD";
+    assert_eq!(classify(vcard).kind, "Contact card");
+    assert_eq!(classify(vcard).summary, "Ada Lovelace");
+    // N: fallback when FN is missing.
+    let n_only = "BEGIN:VCARD\r\nN:Lovelace;Ada;;;\r\nEND:VCARD";
+    assert_eq!(classify(n_only).summary, "Lovelace, Ada");
+    let mecard = "MECARD:N:Doe,John;TEL:13075551212;";
+    assert_eq!(classify(mecard).kind, "Contact card");
+    assert_eq!(classify(mecard).summary, "Doe,John");
+    let event = "BEGIN:VCALENDAR\r\nSUMMARY:Standup meeting\r\nEND:VCALENDAR";
+    assert_eq!(classify(event).kind, "Calendar event");
+    assert_eq!(classify(event).summary, "Standup meeting");
+}
+
+#[test]
+fn email_phone_sms_location() {
+    let scanned = classify("mailto:user@example.com?subject=Hi&body=Yo");
+    assert_eq!(scanned.kind, "Email message");
+    assert_eq!(scanned.summary, "to user@example.com; subject Hi; body Yo");
+    assert_eq!(
+        classify("mailto:user@example.com").summary,
+        "to user@example.com"
+    );
+    assert_eq!(kind_of("tel:+15551234567"), "Phone number");
+    assert_eq!(summary_of("tel:+15551234567"), "+15551234567");
+    let sms = classify("smsto:+15551234567:hello there");
+    assert_eq!(sms.kind, "SMS message");
+    assert_eq!(sms.summary, "to +15551234567; hello there");
+    assert_eq!(kind_of("geo:52.1,4.9"), "Map location");
+    assert_eq!(summary_of("geo:52.1,4.9"), "52.1,4.9");
+}

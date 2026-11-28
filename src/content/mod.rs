@@ -370,5 +370,7 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
     })
 }
 
+pub mod parse;
+
 #[cfg(test)]
 mod tests;

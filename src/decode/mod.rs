@@ -1,5 +1,9 @@
 use rqrr::PreparedImage;
 
+/// A finder pattern was detected but error correction failed: the scanner
+/// should tell the user they are close and to hold steady.
+pub const UNREADABLE: &str = "QR pattern found but unreadable";
+
 pub fn rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Option<String>, &'static str> {
     let w = usize::try_from(width).map_err(|_| "Invalid width")?;
     let h = usize::try_from(height).map_err(|_| "Invalid height")?;
@@ -23,12 +27,10 @@ pub fn rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Option<String>, &'
             Err(_) => damaged = true,
         }
     }
-    if damaged {
-        Err("QR pattern found but unreadable")
-    } else {
-        Ok(None)
-    }
+    if damaged { Err(UNREADABLE) } else { Ok(None) }
 }
+
+pub mod scan;
 
 #[cfg(test)]
 mod tests;

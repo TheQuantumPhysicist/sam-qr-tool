@@ -73,6 +73,7 @@ def verify(base, origin):
             })().then(done, e => done(String(e)));
         ''', 'args': []})
         assert 'width="2048"' in urllib.parse.unquote(result), result
+        print('PASS: WASM startup, payload, color, size, SVG preview, all four exports, invalid input')
         print('PASS: releasing the resolution slider refreshes all four downloads live')
         result = request(url + "/execute/async", {"script": """
             const [svg, done] = arguments;
@@ -84,21 +85,49 @@ def verify(base, origin):
                 const data = new DataTransfer();data.items.add(new File([await new Promise(r=>canvas.toBlob(r))],'code.png',{type:'image/png'}));
                 el('scan-file').files=data.files;el('scan-file').dispatchEvent(new Event('change'));
                 await wait(()=>el('scan-result').textContent==='Local browser check');
+                if(el('scan-kind').textContent!=='Plain text')throw Error('scan result field missing its parsed type');
                 el('camera-toggle').click();await wait(()=>el('camera').srcObject);
                 if(el('camera-toggle').textContent!=='Stop camera'||el('camera').hidden)throw Error('toggle not in stop state');
+                await new Promise(r=>setTimeout(r,900));
+                if(el('camera').className.includes('close')||el('camera').className.includes('caught'))throw Error('spurious signal on a clean stream');
+                if(el('scan-progress').className!=='live')throw Error('progress bar idle while scanning');
+                if(el('scan-status').textContent)throw Error('idle status not quiet: '+el('scan-status').textContent);
                 const tracks=el('camera').srcObject.getTracks();el('camera-toggle').click();
                 if(!tracks.every(t=>t.readyState==='ended')||el('camera').srcObject||el('camera-toggle').textContent!=='Start camera'||!el('camera').hidden)throw Error('Camera still active');
                 const media=navigator.mediaDevices, acquire=media.getUserMedia.bind(media);let deliver,late;
                 media.getUserMedia=async c=>{late=await acquire(c);await new Promise(r=>deliver=r);return late;};
-                el('camera-toggle').click();await wait(()=>deliver);el('camera-toggle').click();deliver();await wait(()=>late.getTracks().every(t=>t.readyState==='ended'));
+                el('camera-toggle').click();
+                if(el('camera').className.includes('caught'))throw Error('caught class survived a new start');
+                if(el('scan-progress').className!=='live')throw Error('progress bar did not restart');
+                await wait(()=>deliver);el('camera-toggle').click();deliver();await wait(()=>late.getTracks().every(t=>t.readyState==='ended'));
                 if(el('camera').srcObject||el('camera-toggle').textContent!=='Start camera')throw Error('Late stream attached');
                 media.getUserMedia=async()=>canvas.captureStream(5);el('camera-toggle').click();const redraw=setInterval(()=>canvas.getContext('2d').drawImage(img,0,0),100);try{await wait(()=>el('scan-result').textContent==='Local browser check');}finally{clearInterval(redraw);}
-                if(el('camera').srcObject||!el('camera').hidden||el('camera-toggle').textContent!=='Start camera')throw Error('Camera retained after decode');
+                if(!el('camera').className.includes('caught'))throw Error('no caught flash');
+                if(el('scan-progress').className!=='caught')throw Error('progress bar did not complete');
+                if(el('camera').hidden)throw Error('viewfinder hidden after read');
+                if(!el('camera').srcObject.getTracks().every(t=>t.readyState==='ended'))throw Error('camera still live after read');
+                if(el('camera-toggle').textContent!=='Start camera')throw Error('toggle label after read');
                 media.getUserMedia=async()=>canvas.captureStream(5);
                 el('tab-scan').click();el('camera-toggle').click();await wait(()=>el('camera').srcObject);
                 const live=el('camera').srcObject.getTracks();
                 el('tab-create').click();
-                if(!live.every(t=>t.readyState==='ended')||el('camera-toggle').textContent!=='Start camera'||!el('panel-scan').hidden)throw Error('camera survived tab switch');return 'pass';
+                if(!live.every(t=>t.readyState==='ended')||el('camera-toggle').textContent!=='Start camera'||!el('panel-scan').hidden)throw Error('camera survived tab switch');
+                // A small QR in a large frame still decodes, and the view stays bounded.
+                const big=document.createElement('canvas');big.width=2048;big.height=1536;
+                const bctx=big.getContext('2d');
+                const drawSmall=()=>{bctx.fillStyle='#fff';bctx.fillRect(0,0,2048,1536);bctx.drawImage(img,924,668,200,200);};
+                drawSmall();
+                media.getUserMedia=async()=>big.captureStream(5);
+                el('tab-scan').click();el('camera-toggle').click();await wait(()=>el('camera').srcObject);
+                const box=el('camera').getBoundingClientRect();
+                if(box.width>400||box.height>400)throw Error('camera view too large: '+box.width+'x'+box.height);
+                const small=setInterval(drawSmall,100);
+                try{await wait(()=>el('scan-result').textContent==='Local browser check');}finally{clearInterval(small);}
+                if(!el('camera').className.includes('caught'))throw Error('no caught flash on small code');
+                if(!el('camera').srcObject.getTracks().every(t=>t.readyState==='ended'))throw Error('camera still live after small read');
+                if(el('camera').hidden)throw Error('viewfinder hidden after small read');
+                el('tab-create').click();
+                if(!el('panel-scan').hidden)throw Error('scan panel not hidden');return 'pass';
             })().then(done,e=>done(String(e)));
         """, "args": [svg]})
         assert result == 'pass', result
@@ -117,6 +146,8 @@ def verify(base, origin):
                 for(let n=0;n<100;n++){if(el('scan-result').textContent===expected)return 'pass';await new Promise(r=>setTimeout(r,40));}throw Error(el('scan-status').textContent+':'+el('scan-result').textContent);})().then(done,e=>done(String(e)));
             ''','args':[coin,address,amount,expected]})
             assert result=='pass', (coin,result)
+            result = request(url + '/execute/sync', {'script': "return document.getElementById('scan-kind').textContent", 'args': []})
+            assert result.startswith(coin.split(' (')[0] + ' payment request: address '), (coin, result)
             print('PASS: generated PNG decoded to exact payment request:',coin)
         result = request(url + "/execute/async", {'script': '''
             const [done] = arguments;const el = id => document.getElementById(id);
@@ -203,7 +234,7 @@ def verify(base, origin):
                 for(let n=0;n<100;n++){if(document.querySelector('#preview svg') && !document.getElementById('downloads').hidden)break;await new Promise(r=>setTimeout(r,40));}
                 for(const id of ['tab-scan','payload','generate','download-svg','preview','body','frame'])visible(id);
                 document.getElementById('tab-scan').click();
-                for(const id of ['tab-create','camera-toggle','scan-file'])visible(id);
+                for(const id of ['tab-create','camera-toggle','scan-file','scan-result','scan-kind'])visible(id);
                 return 'pass';
             })().then(done, e => done(String(e)));
         ''', 'args': []})

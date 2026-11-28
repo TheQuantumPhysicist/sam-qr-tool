@@ -11,7 +11,7 @@ A static Rust/WASM QR studio: generate QR codes for 14 content types, customize 
 
 ## Run
 
-- `trunk serve`: open the printed local URL, type your text or URL, style the design if you like, then choose Create QR code.
+- `trunk serve --release`: open the printed local URL, type your text or URL, style the design if you like, then choose Create QR code. Use the release profile for camera scanning; unoptimized wasm decodes slowly.
 - `trunk build --release`: build the static site into `dist/`, then serve it over HTTP or HTTPS with any file server, for example `python3 -m http.server -d dist 8080`.
 - `cargo nextest run --all`: run the native payload, artwork, decoding, and randomness tests. The PDF and EPS render check additionally needs [ghostscript](https://ghostscript.com) and runs with `cargo nextest run --all -- --ignored`.
 

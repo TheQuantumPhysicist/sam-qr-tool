@@ -33,15 +33,14 @@ main {
 @media (min-width: 60rem) {
   /* Exactly three centered columns: Create, Design, Preview. */
   #panel-create { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* Two centered blocks: the scanner and its result. */
+  #panel-scan { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .panel.single { grid-template-columns: 1fr; }
 #tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.75rem; }
 #tabs button { padding: 0.8rem; font-size: 1.02rem; }
 #tabs button[aria-selected="false"] { background: var(--field); color: var(--text); border: 1px solid var(--border); }
 #tabs button[aria-selected="false"]:hover { background: var(--field); border-color: var(--accent); }
-.hero { text-align: center; padding: 1.5rem 0 0.5rem; }
-.hero h1 { margin: 0 0 0.35rem; font-size: clamp(1.7rem, 4vw, 2.4rem); }
-.hero p { margin: 0; color: var(--muted); }
 section, details {
   background: var(--card); border: 1px solid var(--border); border-radius: 1rem;
   padding: 1.25rem; box-shadow: 0 1px 2px light-dark(rgba(15, 35, 60, 0.06), rgba(0, 0, 0, 0.4)),
@@ -56,7 +55,7 @@ summary::-webkit-details-marker { display: none; }
 summary::after { content: "+"; color: var(--accent); font-size: 1.3rem; font-weight: 400; }
 details[open] summary::after { content: "−"; }
 label { display: block; margin-bottom: 0.8rem; font-weight: 600; font-size: 0.92rem; }
-.hint { margin: -0.4rem 0 0.8rem; color: var(--muted); font-size: 0.82rem; }
+.hint { margin: 0.2rem 0 0.8rem; color: var(--muted); font-size: 0.82rem; }
 .sub { border: 0; padding: 0; box-shadow: none; background: none; }
 .sub summary { font-size: 0.92rem; font-weight: 600; color: var(--accent); justify-content: flex-start; gap: 0.4rem; }
 textarea, select, input {
@@ -77,6 +76,7 @@ input[type=checkbox] { width: 1rem; height: 1rem; }
 .size-row { display: flex; align-items: center; gap: 0.6rem; }
 .size-row span { color: var(--muted); font-size: 0.78rem; font-weight: 500; white-space: nowrap; }
 .size-row input { flex: 1; }
+#camera-toggle + .hint { margin: 0.9rem 0 0.5rem; }
 .export > button { padding: 0.75rem 1.25rem; font-size: 1.05rem; }
 button, a {
   display: inline-block; font: inherit; font-weight: 600; color: var(--accent-ink);
@@ -102,9 +102,23 @@ button:active { transform: translateY(1px); }
 #logo-preview { width: 3rem; height: 3rem; object-fit: contain; margin-bottom: 0.8rem; }
 #preview svg { display: block; width: 100%; height: auto; }
 [role=status] { min-height: 1.4em; margin: 0.6rem 0; color: var(--muted); font-size: 0.9rem; }
-#scan-result { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.scan-caption { font-weight: 600; font-size: 0.92rem; margin-bottom: 0.4rem; }
+#scan-result { display: block; border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.55rem; background: var(--field); min-height: 2.6rem; overflow-wrap: anywhere; }
+#scan-kind { margin: 0.7rem 0 0; color: var(--accent); font-weight: 600; }
+#scan-status { min-height: 0; margin: 0.6rem 0 0; }
 .or { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0; color: var(--muted); font-size: 0.8rem; font-weight: 700; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
-#camera { width: 100%; margin-top: 0.8rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--bg); }
+#camera { display: block; width: 100%; max-width: 22rem; margin: 0.8rem auto 0; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--bg); transition: border-color 0.2s ease, box-shadow 0.2s ease; }
+#camera.close { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+#camera.caught { border-color: #38c172; box-shadow: 0 0 0 3px rgba(56, 193, 114, 0.35); animation: caught 0.5s ease; }
+@keyframes caught { from { transform: scale(0.97); } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { #camera.caught { animation: none; } }
+#scan-progress { height: 6px; border-radius: 3px; background: var(--field); border: 1px solid var(--border); overflow: hidden; margin-top: 0.6rem; }
+#scan-progress-fill { height: 100%; width: 0; background: #e3342f; transition: width 0.3s ease, background 0.2s ease; }
+#scan-progress.live #scan-progress-fill { width: 15%; animation: sweep 1.6s ease-in-out infinite; }
+@keyframes sweep { from { margin-left: -15%; } to { margin-left: 100%; } }
+#scan-progress.close #scan-progress-fill { width: 66%; background: #38c172; animation: none; }
+#scan-progress.caught #scan-progress-fill { width: 100%; background: #38c172; animation: none; }
+@media (prefers-reduced-motion: reduce) { #scan-progress.live #scan-progress-fill { animation: none; opacity: 0.35; } }
 /* Last so it wins ties with class rules like .panel { display: grid }. */
 [hidden] { display: none; }

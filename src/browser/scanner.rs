@@ -1,12 +1,13 @@
 use super::{element, listen};
 use sam_qr_tool::decode::rgba;
+use sam_qr_tool::decode::scan::{Attempt, frame_attempts};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     CanvasRenderingContext2d, Document, Element, HtmlButtonElement, HtmlCanvasElement,
     HtmlInputElement, HtmlVideoElement, ImageBitmap, MediaStream, MediaStreamConstraints,
-    MediaStreamTrack, Window,
+    MediaStreamTrack, MediaTrackConstraints, Window,
 };
 
 struct Tracks(MediaStream);
@@ -39,8 +40,11 @@ struct View {
     video: HtmlVideoElement,
     status: Element,
     result: Element,
+    kind: Element,
+    progress: Element,
     toggle: HtmlButtonElement,
     state: RefCell<Camera>,
+    frame_logged: RefCell<bool>,
 }
 impl View {
     // Teardown for stop, cancel, page hide, and errors. The camera button label
@@ -52,8 +56,38 @@ impl View {
         }
         self.video.set_src_object(None);
         self.video.set_hidden(true);
+        self.video.set_class_name("");
+        self.progress.set_class_name("");
         self.toggle.set_text_content(Some("Start camera"));
         self.status.set_text_content(message);
+    }
+    fn show_result(&self, text: &str) {
+        let parsed = sam_qr_tool::content::parse::classify(text);
+        self.result.set_text_content(Some(text));
+        let line = if parsed.summary.is_empty() {
+            parsed.kind.clone()
+        } else {
+            format!("{}: {}", parsed.kind, parsed.summary)
+        };
+        self.kind.set_text_content(Some(&line));
+    }
+    fn clear_result(&self) {
+        self.result.set_text_content(None);
+        self.kind.set_text_content(None);
+    }
+    // A successful read releases the camera but freezes the viewfinder on
+    // the last frame with the green flash, so the signal is actually seen.
+    fn finish_read(&self, text: &str) {
+        match self.state.replace(Camera::Off) {
+            Camera::Live(live) => drop(live),
+            Camera::Starting(_) | Camera::Off => (),
+        }
+        self.show_result(text);
+        self.video.set_class_name("caught");
+        self.progress.set_class_name("caught");
+        // The camera is released: the button must offer starting again.
+        self.toggle.set_text_content(Some("Start camera"));
+        self.status.set_text_content(Some("QR code found."));
     }
     fn current(&self, id: &Rc<()>) -> bool {
         match &*self.state.borrow() {
@@ -61,39 +95,47 @@ impl View {
             Camera::Live(_) | Camera::Off => false,
         }
     }
+    // One decode attempt: draw the plan's source rectangle into its canvas,
+    // then decode. The plan itself is pure Rust (decode::scan).
     fn scan(
         &self,
-        w: u32,
-        h: u32,
-        draw: impl FnOnce(&CanvasRenderingContext2d, f64, f64) -> Result<(), JsValue>,
+        attempt: &Attempt,
+        draw: impl FnOnce(&CanvasRenderingContext2d) -> Result<(), JsValue>,
     ) -> Result<Option<String>, JsValue> {
-        let max = w.max(h);
-        if max == 0 || w == 0 || h == 0 {
+        if attempt.canvas_w == 0 || attempt.canvas_h == 0 {
             return Err("Empty image".into());
         }
-        let dim = |v: u32| {
-            u32::try_from(u64::from(v) * u64::from(max.min(2048)) / u64::from(max))
-                .map(|n| n.max(1))
-                .map_err(|_| JsValue::from_str("Invalid image dimensions"))
-        };
-        let (w, h) = (dim(w)?, dim(h)?);
         let canvas = self
             .doc
             .create_element("canvas")?
             .dyn_into::<HtmlCanvasElement>()?;
-        canvas.set_width(w);
-        canvas.set_height(h);
+        canvas.set_width(attempt.canvas_w);
+        canvas.set_height(attempt.canvas_h);
         let ctx = canvas
             .get_context("2d")?
             .ok_or("Canvas unavailable")?
             .dyn_into::<CanvasRenderingContext2d>()?;
-        let (dw, dh) = (f64::from(w), f64::from(h));
-        draw(&ctx, dw, dh)?;
-        Ok(rgba(w, h, &ctx.get_image_data(0., 0., dw, dh)?.data())?)
+        draw(&ctx)?;
+        Ok(rgba(
+            attempt.canvas_w,
+            attempt.canvas_h,
+            &ctx.get_image_data(
+                0.,
+                0.,
+                f64::from(attempt.canvas_w),
+                f64::from(attempt.canvas_h),
+            )?
+            .data(),
+        )?)
     }
     async fn acquire(self: &Rc<Self>, id: Rc<()>) -> Result<(), JsValue> {
+        // A bare facingMode string is an "ideal" hint in the WebRTC spec: the
+        // rear camera is preferred where one exists, and the default camera
+        // stays fine elsewhere. Decode cost stays bounded by the scan cap.
+        let video = MediaTrackConstraints::new();
+        video.set_facing_mode(&"environment".into());
         let constraints = MediaStreamConstraints::new();
-        constraints.set_video(&JsValue::TRUE);
+        constraints.set_video(&video.into());
         let promise = self
             .window
             .navigator()
@@ -114,15 +156,70 @@ impl View {
                 if video.ready_state() < 2 {
                     return;
                 }
-                match v.scan(video.video_width(), video.video_height(), |ctx, w, h| {
-                    ctx.draw_image_with_html_video_element_and_dw_and_dh(video, 0., 0., w, h)
-                }) {
-                    Ok(Some(text)) => {
-                        v.result.set_text_content(Some(&text));
-                        v.end(Some("QR code found."));
+                let (w, h) = (video.video_width(), video.video_height());
+                {
+                    let mut logged = v.frame_logged.borrow_mut();
+                    if !*logged {
+                        *logged = true;
+                        web_sys::console::info_1(
+                            &format!("Sam QR Tool: scanning {w}x{h} camera frames").into(),
+                        );
                     }
-                    Ok(None) => (),
-                    Err(e) => v.status.set_text_content(Some(&error(&e))),
+                }
+                // The attempt order (whole frame, then magnified center crops)
+                // is pure Rust; this loop only feeds it pixels.
+                let mut found = None;
+                let mut last_error = None;
+                for attempt in frame_attempts(w, h) {
+                    match v.scan(&attempt, |ctx| {
+                        ctx.draw_image_with_html_video_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                            video,
+                            f64::from(attempt.source_x),
+                            f64::from(attempt.source_y),
+                            f64::from(attempt.source_w),
+                            f64::from(attempt.source_h),
+                            0.,
+                            0.,
+                            f64::from(attempt.canvas_w),
+                            f64::from(attempt.canvas_h),
+                        )
+                    }) {
+                        Ok(Some(text)) => {
+                            found = Some(text);
+                            break;
+                        }
+                        Ok(None) => (),
+                        Err(e) => {
+                            last_error.get_or_insert(e);
+                        }
+                    }
+                }
+                match found {
+                    Some(text) => {
+                        v.finish_read(&text);
+                    }
+                    None => match &last_error {
+                        Some(e)
+                            if e.as_string().as_deref()
+                                == Some(sam_qr_tool::decode::UNREADABLE) =>
+                        {
+                            // A pattern is in view but the read failed: the
+                            // user is close, so tell them to hold steady.
+                            v.status
+                                .set_text_content(Some("QR code detected: hold steady…"));
+                            v.video.set_class_name("close");
+                            v.progress.set_class_name("close");
+                        }
+                        Some(e) => {
+                            v.status.set_text_content(Some(&error(e)));
+                            v.video.set_class_name("");
+                            v.progress.set_class_name("live");
+                        }
+                        None => {
+                            v.video.set_class_name("");
+                            v.progress.set_class_name("live");
+                        }
+                    },
                 }
             }
         });
@@ -138,7 +235,9 @@ impl View {
             timer,
             _tick: tick,
         }));
-        self.status.set_text_content(Some("Scanning…"));
+        // The button label and progress bar carry the running state, so the
+        // permission note clears once the stream is live.
+        self.status.set_text_content(None);
         if let Err(error_value) = JsFuture::from(playback).await
             && self.video.src_object().as_ref() == Some(&stream)
         {
@@ -159,8 +258,11 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
         video: element(doc, "camera")?,
         status: element(doc, "scan-status")?,
         result: element(doc, "scan-result")?,
+        kind: element(doc, "scan-kind")?,
+        progress: element(doc, "scan-progress")?,
         toggle: element(doc, "camera-toggle")?,
         state: RefCell::new(Camera::Off),
+        frame_logged: RefCell::new(false),
     });
     let press = v.clone();
     listen(&v.toggle, "click", move || {
@@ -173,10 +275,12 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
             press.end(None);
         } else {
             press.toggle.set_text_content(Some("Stop camera"));
+            press.video.set_class_name("");
+            press.progress.set_class_name("live");
             press
                 .status
                 .set_text_content(Some("Waiting for camera permission…"));
-            press.result.set_text_content(None);
+            press.clear_result();
             let id = Rc::new(());
             press.state.replace(Camera::Starting(id.clone()));
             spawn_local({
@@ -200,7 +304,7 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
     let selection = input.clone();
     listen(&input, "change", move || {
         v.end(Some("Reading image…"));
-        v.result.set_text_content(None);
+        v.clear_result();
         let Some(file) = selection.files().and_then(|fs| fs.get(0)) else {
             v.status.set_text_content(Some("No file selected."));
             return;
@@ -212,8 +316,19 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
                     JsFuture::from(v.window.create_image_bitmap_with_blob(&file)?)
                         .await?
                         .dyn_into()?;
-                let res = v.scan(bitmap.width(), bitmap.height(), |ctx, w, h| {
-                    ctx.draw_image_with_image_bitmap_and_dw_and_dh(&bitmap, 0., 0., w, h)
+                let attempt = frame_attempts(bitmap.width(), bitmap.height()).remove(0);
+                let res = v.scan(&attempt, |ctx| {
+                    ctx.draw_image_with_image_bitmap_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                        &bitmap,
+                        f64::from(attempt.source_x),
+                        f64::from(attempt.source_y),
+                        f64::from(attempt.source_w),
+                        f64::from(attempt.source_h),
+                        0.,
+                        0.,
+                        f64::from(attempt.canvas_w),
+                        f64::from(attempt.canvas_h),
+                    )
                 });
                 bitmap.close();
                 res
@@ -222,7 +337,7 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
             match result {
                 Ok(Some(text)) => {
                     v.status.set_text_content(Some("QR code found."));
-                    v.result.set_text_content(Some(&text));
+                    v.show_result(&text);
                 }
                 Ok(None) => v.status.set_text_content(Some("No QR code found.")),
                 Err(e) => v.status.set_text_content(Some(&error(&e))),
