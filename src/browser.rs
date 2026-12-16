@@ -2,12 +2,13 @@ mod forms;
 mod scanner;
 
 use sam_qr_tool::artwork::Artwork;
+use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    CanvasRenderingContext2d, Document, Element, HtmlAnchorElement, HtmlButtonElement,
-    HtmlCanvasElement, HtmlElement, HtmlImageElement, HtmlInputElement,
+    Blob, CanvasRenderingContext2d, ClipboardItem, Document, Element, HtmlAnchorElement,
+    HtmlButtonElement, HtmlCanvasElement, HtmlElement, HtmlImageElement, HtmlInputElement,
 };
 
 fn data_url(mime: &str, data: &str) -> String {
@@ -21,12 +22,43 @@ fn element<T: JsCast>(doc: &Document, id: &str) -> Result<T, JsValue> {
         .ok_or_else(|| JsValue::from_str(&format!("Missing control: {id}")))
 }
 
+// Renders a payload's presentation: the raw text plus its structured info
+// box (Type plus labeled fields), shared by the scan and preview panels.
+fn fill_payload_info(info: &HtmlElement, doc: &Document, text: &str) {
+    let parsed = sam_qr_tool::content::parse::classify(text);
+    info.set_text_content(None);
+    let row = |class: &str, content: String| {
+        // Invariant: "p" is a valid tag on the live document.
+        let p = doc.create_element("p").expect("p creates");
+        p.set_class_name(class);
+        p.set_text_content(Some(&content));
+        let _ = info.append_child(&p);
+    };
+    row("scan-type", format!("Type: {}", parsed.kind));
+    for (label, value) in &parsed.fields {
+        row("scan-row", format!("{label}: {value}"));
+    }
+    info.set_hidden(false);
+}
+
 fn listen(
     target: &web_sys::EventTarget,
     event: &str,
     callback: impl FnMut() + 'static,
 ) -> Result<(), JsValue> {
     let cb = Closure::<dyn FnMut()>::new(callback);
+    target.add_event_listener_with_callback(event, cb.as_ref().unchecked_ref())?;
+    cb.forget();
+    Ok(())
+}
+
+// Listener variant whose callback receives the event object.
+fn listen_event<E: JsCast + wasm_bindgen::convert::FromWasmAbi>(
+    target: &web_sys::EventTarget,
+    event: &str,
+    callback: impl FnMut(E) + 'static,
+) -> Result<(), JsValue> {
+    let cb = Closure::<dyn FnMut(E)>::new(callback);
     target.add_event_listener_with_callback(event, cb.as_ref().unchecked_ref())?;
     cb.forget();
     Ok(())
@@ -75,11 +107,36 @@ async fn rasterize(doc: &Document, svg: &str, size: u32) -> Result<String, JsVal
 
 // One click produces every export format at the requested resolution.
 struct Exports {
+    payload: String,
     markup: String,
     svg: String,
     png: String,
     pdf: String,
     eps: String,
+}
+
+// The generated PNG rides to the clipboard as a real image blob; the click
+// gesture supplies the transient activation the write requires.
+async fn copy_png(doc: &Document) -> Result<(), JsValue> {
+    let window = web_sys::window().ok_or("Window unavailable")?;
+    let navigator = window.navigator();
+    if !js_sys::Reflect::has(&navigator, &"clipboard".into()).unwrap_or(false) {
+        return Err("Copy to clipboard is not supported in this browser.".into());
+    }
+    let png = element::<HtmlAnchorElement>(doc, "download-png")?;
+    // The browser builds the blob itself from the data URL; hand-built
+    // blobs fail the clipboard's read-back (DataError).
+    let response = JsFuture::from(window.fetch_with_str(&png.href()))
+        .await?
+        .dyn_into::<web_sys::Response>()?;
+    let blob: Blob = JsFuture::from(response.blob()?).await?.dyn_into()?;
+    let record = js_sys::Object::new();
+    js_sys::Reflect::set(&record, &"image/png".into(), &blob.into())?;
+    let item = ClipboardItem::new_with_record_from_str_to_blob_promise(&record)?;
+    let seq = js_sys::Array::new();
+    seq.push(&item.into());
+    JsFuture::from(navigator.clipboard().write(&seq.into())).await?;
+    Ok(())
 }
 
 async fn generate(doc: &Document) -> Result<Exports, JsValue> {
@@ -92,6 +149,7 @@ async fn generate(doc: &Document) -> Result<Exports, JsValue> {
     let art = Artwork::new(&payload)?;
     let svg = art.svg(size, &style)?;
     Ok(Exports {
+        payload: payload.clone(),
         markup: svg.clone(),
         svg: data_url("image/svg+xml", &svg),
         png: rasterize(doc, &svg, size).await?,
@@ -202,24 +260,49 @@ pub fn start() -> Result<(), JsValue> {
     let doc = web_sys::window()
         .and_then(|w| w.document())
         .ok_or("Document unavailable")?;
-    forms::mount(&doc)?;
+    let restored = forms::mount(&doc)?;
     let stop_camera = scanner::mount(&doc)?;
     theme(&doc)?;
     tabs(&doc, stop_camera)?;
-    let button = element::<Element>(&doc, "generate")?;
     let status = element::<Element>(&doc, "status")?;
+    let export_status = element::<Element>(&doc, "export-status")?;
+    let copy = element::<HtmlButtonElement>(&doc, "copy-image")?;
     let preview = element::<Element>(&doc, "preview")?;
+    let export_block = element::<HtmlElement>(&doc, "export-block")?;
+    let reveal = element::<HtmlButtonElement>(&doc, "reveal-payload")?;
+    let shown = element::<HtmlElement>(&doc, "shown-payload")?;
+    let details_wrap = element::<HtmlElement>(&doc, "preview-details")?;
+    let preview_info = element::<HtmlElement>(&doc, "preview-info")?;
+    let summary = element::<Element>(&doc, "download-summary")?;
     let downloads = element::<HtmlElement>(&doc, "downloads")?;
     let svg_link = element::<HtmlAnchorElement>(&doc, "download-svg")?;
     let png_link = element::<HtmlAnchorElement>(&doc, "download-png")?;
     let pdf_link = element::<HtmlAnchorElement>(&doc, "download-pdf")?;
     let eps_link = element::<HtmlAnchorElement>(&doc, "download-eps")?;
+    let last_payload: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let run: Rc<dyn Fn()> = {
-        let (doc, status, preview, downloads) = (
+        let (
+            doc,
+            status,
+            preview,
+            downloads,
+            last_payload,
+            reveal,
+            details_wrap,
+            export_block,
+            export_status,
+            copy,
+        ) = (
             doc.clone(),
             status.clone(),
             preview.clone(),
             downloads.clone(),
+            last_payload.clone(),
+            reveal.clone(),
+            details_wrap.clone(),
+            export_block.clone(),
+            export_status.clone(),
+            copy.clone(),
         );
         let (svg_link, png_link, pdf_link, eps_link) = (
             svg_link.clone(),
@@ -228,11 +311,28 @@ pub fn start() -> Result<(), JsValue> {
             eps_link.clone(),
         );
         Rc::new(move || {
-            let (doc, status, preview, downloads) = (
+            let (
+                doc,
+                status,
+                preview,
+                downloads,
+                last_payload,
+                reveal,
+                details_wrap,
+                export_block,
+                export_status,
+                copy,
+            ) = (
                 doc.clone(),
                 status.clone(),
                 preview.clone(),
                 downloads.clone(),
+                last_payload.clone(),
+                reveal.clone(),
+                details_wrap.clone(),
+                export_block.clone(),
+                export_status.clone(),
+                copy.clone(),
             );
             let (svg_link, png_link, pdf_link, eps_link) = (
                 svg_link.clone(),
@@ -244,18 +344,52 @@ pub fn start() -> Result<(), JsValue> {
                 match generate(&doc).await {
                     Ok(exports) => {
                         // Only validated colors, numeric coordinates, and
-                        // validated data-URL images enter this markup.
+                        // validated data-URL images enter this markup. The
+                        // inline SVG stays crisp at any display size, so the
+                        // preview never depends on the export resolution.
                         preview.set_inner_html(&exports.markup);
                         svg_link.set_href(&exports.svg);
                         png_link.set_href(&exports.png);
                         pdf_link.set_href(&exports.pdf);
                         eps_link.set_href(&exports.eps);
+                        *last_payload.borrow_mut() = exports.payload;
+                        reveal.set_hidden(false);
+                        copy.set_hidden(false);
+                        // A fresh QR collapses the previous reveal.
+                        details_wrap.set_hidden(true);
+                        // The saved filenames carry the resolution, confirming
+                        // what the slider chose is exactly what gets saved.
+                        // Invariant: the resolution slider is structural.
+                        let size = element::<HtmlInputElement>(&doc, "size")
+                            .expect("size control exists")
+                            .value();
+                        svg_link.set_download(&format!("sam-qr-tool-{size}.svg"));
+                        png_link.set_download(&format!("sam-qr-tool-{size}.png"));
+                        pdf_link.set_download(&format!("sam-qr-tool-{size}.pdf"));
+                        eps_link.set_download(&format!("sam-qr-tool-{size}.eps"));
                         downloads.set_hidden(false);
-                        status.set_text_content(Some("QR code ready."));
+                        // The export controls exist only while a QR exists.
+                        export_block.set_hidden(false);
+                        // The export size line lives under the separator,
+                        // next to the files it describes; the line above
+                        // stays reserved for form errors.
+                        status.set_class_name("");
+                        status.set_text_content(None);
+                        export_status
+                            .set_text_content(Some(&format!("Downloads ready at {size} Px.")));
                     }
                     Err(error) => {
                         preview.set_text_content(None);
                         downloads.set_hidden(true);
+                        // No QR, no export controls to show for it.
+                        export_block.set_hidden(true);
+                        export_status.set_text_content(None);
+                        // A failed generate leaves no QR: every preview
+                        // control collapses with it.
+                        reveal.set_hidden(true);
+                        details_wrap.set_hidden(true);
+                        copy.set_hidden(true);
+                        status.set_class_name("error");
                         // DOMException-style errors carry no string; Debug keeps them visible.
                         let message = error
                             .as_string()
@@ -266,13 +400,79 @@ pub fn start() -> Result<(), JsValue> {
             });
         })
     };
-    listen(&button, "click", {
+    // "Show contents": reveals the encoded payload in a subtle line.
+    {
+        let (doc, last_payload, shown, details_wrap, preview_info, reveal2) = (
+            doc.clone(),
+            last_payload.clone(),
+            shown.clone(),
+            details_wrap.clone(),
+            preview_info.clone(),
+            reveal.clone(),
+        );
+        listen(&reveal, "click", move || {
+            let showing = details_wrap.get_attribute("hidden").is_none();
+            if showing {
+                details_wrap.set_hidden(true);
+                reveal2.set_text_content(Some("View QR contents"));
+            } else {
+                shown.set_text_content(Some(&last_payload.borrow()));
+                fill_payload_info(&preview_info, &doc, &last_payload.borrow());
+                details_wrap.set_hidden(false);
+                reveal2.set_text_content(Some("Hide QR contents"));
+            }
+        })?;
+    }
+    // The single Download control remembers the last chosen format.
+    for (id, name) in [
+        ("download-svg", "SVG"),
+        ("download-png", "PNG"),
+        ("download-pdf", "PDF"),
+        ("download-eps", "EPS"),
+    ] {
+        listen(&element::<HtmlAnchorElement>(&doc, id)?.into(), "click", {
+            let summary = summary.clone();
+            move || {
+                summary.set_text_content(Some(&format!("Download {name}")));
+            }
+        })?;
+    }
+
+    // Enter in any field submits the form, exactly like the button click.
+    let form = element::<Element>(&doc, "create-form")?;
+    listen_event::<web_sys::Event>(&form, "submit", {
         let run = run.clone();
-        move || run()
+        move |event| {
+            event.prevent_default();
+            run();
+        }
+    })?;
+    // Cmd+Enter on macOS, Ctrl+Enter on Windows/Linux: generate from any
+    // field, but only while the create panel is the one in view.
+    let key_doc = doc.clone();
+    listen_event::<web_sys::KeyboardEvent>(&doc, "keydown", {
+        let run = run.clone();
+        move |event| {
+            if !(event.meta_key() || event.ctrl_key()) || event.key() != "Enter" {
+                return;
+            }
+            let create_in_view = key_doc
+                .get_element_by_id("panel-create")
+                .is_some_and(|panel| panel.get_attribute("hidden").is_none());
+            if !create_in_view {
+                return;
+            }
+            event.prevent_default();
+            run();
+        }
     })?;
     // Releasing the slider refreshes the exports once a QR exists; before
     // that the resolution simply applies to the next Create click.
     let size = element::<HtmlInputElement>(&doc, "size")?;
+    if restored {
+        // The restored form re-generates its QR on first paint.
+        run();
+    }
     listen(&size, "change", {
         let (run, downloads) = (run.clone(), downloads.clone());
         move || {
@@ -280,6 +480,27 @@ pub fn start() -> Result<(), JsValue> {
                 run();
             }
         }
+    })?;
+
+    // The preview is inline SVG, so the browser's own menu has no Copy
+    // Copy image: the click gesture gives the clipboard write its required
+    // transient activation; the outcome lands in the export status line.
+    let copy_doc = doc.clone();
+    let copy_status = export_status.clone();
+    listen(&copy, "click", move || {
+        let (doc, export_status) = (copy_doc.clone(), copy_status.clone());
+        spawn_local(async move {
+            let message = match copy_png(&doc).await {
+                Ok(()) => "PNG copied to the clipboard.".to_owned(),
+                // A string error is one of ours; anything else is the
+                // browser's own failure and names itself here.
+                Err(e) => e
+                    .as_string()
+                    .unwrap_or_else(|| format!("Copy failed: {e:?}")),
+            };
+            web_sys::console::log_1(&format!("copy-image: {message}").into());
+            export_status.set_text_content(Some(&message));
+        });
     })?;
     Ok(())
 }

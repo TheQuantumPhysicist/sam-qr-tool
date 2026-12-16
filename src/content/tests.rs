@@ -90,3 +90,12 @@ fn all_types(#[case] seed: u64) {
     f.insert("Latitude".into(), "NaN".into());
     assert!(encode("Location", "", &f).is_err());
 }
+
+#[rstest]
+#[case("example.com", "https://example.com")]
+#[case("  a.dev  ", "https://a.dev")]
+#[case("HTTP://Example.com", "HTTP://Example.com")]
+#[case("https://x.dev/path?q=1", "https://x.dev/path?q=1")]
+fn url_smoothing_mirrors_the_encode_rule(#[case] given: &str, #[case] want: &str) {
+    assert_eq!(smoothed(given), want);
+}

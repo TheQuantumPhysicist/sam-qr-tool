@@ -107,17 +107,33 @@ fn escaped(s: &str, special: &str) -> String {
     }
     out
 }
-fn url(s: &str) -> Result<String, &'static str> {
-    let rest = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"))
-        .ok_or("Enter a URL starting with https:// or http://.")?;
-    if rest.split(['/', '?', '#']).next().is_none_or(str::is_empty)
-        || s.chars().any(char::is_whitespace)
-    {
-        Err("Enter a complete website URL.")
+/// The URL smoothing rule shared by `url` and the form field mirror: a bare
+/// domain gains https://, an explicit scheme keeps its original case.
+pub fn smoothed(s: &str) -> String {
+    let trimmed = s.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        trimmed.to_owned()
     } else {
-        Ok(s.into())
+        format!("https://{trimmed}")
+    }
+}
+
+fn url(s: &str) -> Result<String, &'static str> {
+    let trimmed = s.trim();
+    // A bare domain is smoothed into https:// automatically; only a real
+    // defect (whitespace, empty host) errors.
+    let full = smoothed(trimmed);
+    let rest = full
+        .strip_prefix("https://")
+        .or_else(|| full.strip_prefix("http://"))
+        .ok_or("Enter a complete URL without spaces, like https://example.com.")?;
+    if rest.split(['/', '?', '#']).next().is_none_or(str::is_empty)
+        || full.chars().any(char::is_whitespace)
+    {
+        Err("Enter a complete URL without spaces, like https://example.com.")
+    } else {
+        Ok(full)
     }
 }
 fn phone(s: &str) -> Result<String, &'static str> {
@@ -175,14 +191,16 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
             percent(get("Message"))
         ),
         "Email" => {
-            let addr = required("Email address")?;
-            let (user, domain) = addr.split_once('@').ok_or("Enter an email address.")?;
+            let addr = required("Email address")?.trim().to_owned();
+            let (user, domain) = addr
+                .split_once('@')
+                .ok_or("Enter a full email address like name@example.com.")?;
             if user.is_empty()
                 || domain.is_empty()
                 || domain.contains('@')
                 || addr.chars().any(char::is_whitespace)
             {
-                return Err("Enter an email address.");
+                return Err("Enter a full email address like name@example.com.");
             }
             format!(
                 "mailto:{}@{}?subject={}&body={}",
@@ -217,8 +235,8 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
             let s = required("Profile URL or tweet")?;
             match get("Action") {
                 "Profile" => url(s)?,
-                "Tweet" => format!("https://twitter.com/intent/tweet?text={}", percent(s)),
-                _ => return Err("Choose a Twitter action."),
+                "Tweet" => format!("https://x.com/intent/tweet?text={}", percent(s)),
+                _ => return Err("Choose a Twitter / X action."),
             }
         }
         "Location" => {

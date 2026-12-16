@@ -5,6 +5,7 @@ import functools
 import http.client
 import http.server
 import json
+import time
 import subprocess
 import threading
 import urllib.parse
@@ -70,23 +71,88 @@ def verify(base, origin):
                 const old = find('download-svg').href;
                 find('size').dispatchEvent(new Event('change'));
                 for(let n=0;n<100;n++){if(find('download-svg').href !== old)break;await new Promise(r=>setTimeout(r,40));}
+                if(find('export-status').textContent !== 'Downloads ready at 2048 Px.')throw Error('size not confirmed: '+find('status').textContent);
                 return find('download-svg').href;
             })().then(done, e => done(String(e)));
         ''', 'args': []})
         assert 'width="2048"' in urllib.parse.unquote(result), result
         print('PASS: WASM startup, payload, color, size, SVG preview, all four exports, invalid input')
+        result = request(url + '/execute/async', {'script': '''
+            const done = arguments[0], find = id => document.getElementById(id);
+            const wait = async f => {for(let n=0;n<100;n++){if(f())return true;await new Promise(r=>setTimeout(r,40));}return false;};
+            (async()=>{
+                find('kind').value='Website';find('kind').dispatchEvent(new Event('change'));
+                find('field-0').value='example.com';
+                const before = find('download-svg').href;
+                find('generate').click();
+                if(!await wait(()=>find('download-svg').href !== before && document.querySelector('#preview svg')))throw Error(find('status').textContent);
+                // The generated QR's content round-trips as the smoothed URL.
+                find('size').value='512';find('size').dispatchEvent(new Event('input'));
+                const img=new Image();img.src=find('download-svg').href;await img.decode();
+                const c=document.createElement('canvas');c.width=c.height=512;
+                c.getContext('2d').drawImage(img,0,0,512,512);
+                const blob=await new Promise(r=>c.toBlob(r));
+                const d=new DataTransfer();d.items.add(new File([blob],'smooth.png',{type:'image/png'}));
+                find('scan-file').files=d.files;find('scan-file').dispatchEvent(new Event('change'));
+                if(!await wait(()=>find('scan-result').textContent==='https://example.com'))throw Error('domain not smoothed: '+find('scan-result').textContent);
+                find('kind').value='Email';find('kind').dispatchEvent(new Event('change'));
+                find('field-0').value='not-an-email';
+                find('generate').click();
+                if(!await wait(()=>find('downloads').hidden))throw Error('invalid email generated');
+                if(find('status').textContent!=='Enter a full email address like name@example.com.')throw Error('unclear email error: '+find('status').textContent);
+                if(find('status').className!=='error')throw Error('error style missing');
+                // Enter (form submit) creates the QR code too.
+                find('kind').value='Website';find('kind').dispatchEvent(new Event('change'));
+                find('field-0').value='https://example.com/enter';
+                const beforeSubmit = find('download-svg').href;
+                document.getElementById('create-form').requestSubmit();
+                if(!await wait(()=>find('download-svg').href !== beforeSubmit))throw Error('enter submit did not generate');
+                const enterImg=new Image();enterImg.src=find('download-svg').href;await enterImg.decode();
+                const enterCanvas=document.createElement('canvas');enterCanvas.width=enterCanvas.height=512;
+                enterCanvas.getContext('2d').drawImage(enterImg,0,0,512,512);
+                const enterBlob=await new Promise(r=>enterCanvas.toBlob(r));
+                const enterData=new DataTransfer();enterData.items.add(new File([enterBlob],'enter.png',{type:'image/png'}));
+                find('scan-file').files=enterData.files;find('scan-file').dispatchEvent(new Event('change'));
+                if(!await wait(()=>find('scan-result').textContent==='https://example.com/enter'))throw Error('submit content wrong: '+find('scan-result').textContent);
+                // The https:// smoothing is mirrored into the field itself.
+                find('kind').value='Website';find('kind').dispatchEvent(new Event('change'));
+                find('field-0').value='another-example.com';
+                const beforeMirror=find('download-svg').href;
+                find('generate').click();
+                if(!await wait(()=>find('field-0').value==='https://another-example.com'))throw Error('field not mirrored: '+find('field-0').value);
+                if(!await wait(()=>find('download-svg').href!==beforeMirror))throw Error('mirror did not generate');
+                // Cmd+Enter on macOS (Ctrl+Enter elsewhere) generates too.
+                find('field-0').value='key-enter.example';
+                const beforeKey=find('download-svg').href;
+                find('field-0').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true}));
+                if(!await wait(()=>find('download-svg').href!==beforeKey))throw Error('cmd+enter did not generate');
+                const afterMeta=find('download-svg').href;
+                find('field-0').value='key-enter-ctrl.example';
+                find('field-0').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
+                if(!await wait(()=>find('download-svg').href!==afterMeta))throw Error('ctrl+enter did not generate');
+                find('kind').value='Text';find('kind').dispatchEvent(new Event('change'));
+                return 'pass';
+            })().then(done, e => done(String(e)));
+        ''', 'args': []})
+        assert result == 'pass', result
+        print('PASS: bare domains smooth to https, invalid emails error in red, Enter submits')
         print('PASS: releasing the resolution slider refreshes all four downloads live')
         result = request(url + "/execute/async", {"script": """
             const [svg, done] = arguments;
             const el = id => document.getElementById(id);
-            const wait = async f => {for(let i=0;i<100;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error([el('scan-status').textContent,el('camera').readyState,el('camera').paused,el('camera').videoWidth,el('camera').currentTime,el('scan-result').textContent].join('/'));};
+            const wait = async f => {for(let i=0;i<200;i++){if(f())return;await new Promise(r=>setTimeout(r,100));}throw Error([el('scan-status').textContent,el('camera').readyState,el('camera').paused,el('camera').videoWidth,el('camera').currentTime,el('scan-result').textContent].join('/'));};
             (async()=>{
                 const img = new Image(); img.src = 'data:image/svg+xml,'+encodeURIComponent(svg); await img.decode();
                 const canvas = document.createElement('canvas');canvas.width=canvas.height=768;canvas.getContext('2d').drawImage(img,0,0);
                 const data = new DataTransfer();data.items.add(new File([await new Promise(r=>canvas.toBlob(r))],'code.png',{type:'image/png'}));
                 el('scan-file').files=data.files;el('scan-file').dispatchEvent(new Event('change'));
                 await wait(()=>el('scan-result').textContent==='Local browser check');
-                if(el('scan-kind').textContent!=='Plain text')throw Error('scan result field missing its parsed type');
+                if(el('scan-info').hidden || el('scan-info').firstElementChild.textContent!=='Type: Plain text')throw Error('scan result field missing its parsed type');
+                const pasteData = new DataTransfer();pasteData.items.add(new File([await new Promise(r=>canvas.toBlob(r))],'pasted.png',{type:'image/png'}));
+                el('scan-result').textContent='';
+                window.dispatchEvent(new ClipboardEvent('paste',{clipboardData:pasteData}));
+                await wait(()=>el('scan-result').textContent==='Local browser check');
+                if(el('scan-status').textContent!=='QR code found in the pasted image.')throw Error('paste ack missing: '+el('scan-status').textContent);
                 el('camera-toggle').click();await wait(()=>el('camera').srcObject);
                 if(el('camera-toggle').textContent!=='Stop camera'||el('camera').hidden)throw Error('toggle not in stop state');
                 await new Promise(r=>setTimeout(r,900));
@@ -143,12 +209,12 @@ def verify(base, origin):
                 el('field-0').value=coin;el('field-1').value=address;el('field-2').value=amount;
                 const old=el('download-png').href;el('generate').click();
                 for(let n=0;n<200;n++){if(el('download-png').href&&el('download-png').href!==old)break;await new Promise(r=>setTimeout(r,40));}
-                const blob=await(await fetch(el('download-png').href)).blob();const data=new DataTransfer();data.items.add(new File([blob],'payment.png',{type:'image/png'}));el('scan-file').files=data.files;el('scan-file').dispatchEvent(new Event('change'));
+                const blob=await(await fetch(el('download-png').href)).blob();const data=new DataTransfer();data.items.add(new File([blob],'payment.png',{type:'image/png'}));el('scan-result').textContent='';el('scan-file').files=data.files;el('scan-file').dispatchEvent(new Event('change'));
                 for(let n=0;n<100;n++){if(el('scan-result').textContent===expected)return 'pass';await new Promise(r=>setTimeout(r,40));}throw Error(el('scan-status').textContent+':'+el('scan-result').textContent);})().then(done,e=>done(String(e)));
             ''','args':[coin,address,amount,expected]})
             assert result=='pass', (coin,result)
-            result = request(url + '/execute/sync', {'script': "return document.getElementById('scan-kind').textContent", 'args': []})
-            assert result.startswith(coin.split(' (')[0] + ' payment request: address '), (coin, result)
+            result = request(url + '/execute/sync', {'script': "return document.querySelector('#scan-info .scan-type').textContent", 'args': []})
+            assert result.startswith('Type: ' + coin.split(' (')[0] + ' payment request'), (coin, result)
             print('PASS: generated PNG decoded to exact payment request:',coin)
         result = request(url + "/execute/async", {'script': '''
             const [done] = arguments;const el = id => document.getElementById(id);
@@ -168,6 +234,7 @@ def verify(base, origin):
                 if(!svg.outerHTML.includes('<circle'))throw Error('Logo bubble missing');
                 const blob=await(await fetch(el('download-png').href)).blob();
                 const data=new DataTransfer();data.items.add(new File([blob],'styled.png',{type:'image/png'}));
+                el('scan-result').textContent='';
                 el('scan-file').files=data.files;el('scan-file').dispatchEvent(new Event('change'));
                 await wait(()=>el('scan-result').textContent==='Custom design scan');
                 if(el('scan-result').textContent!=='Custom design scan')throw Error('decoded: '+el('scan-result').textContent);
@@ -215,6 +282,42 @@ def verify(base, origin):
         result = request(url + '/execute/sync', {'script': 'return getComputedStyle(document.body).backgroundColor', 'args': []})
         assert result in ('rgb(242, 246, 248)', 'rgba(242, 246, 248, 1)'), result
         print('PASS: system default follows prefers-color-scheme, light restored')
+        # A refresh preserves the form and regenerates the QR.
+        request(url + '/execute/sync', {'script': "const el=id=>document.getElementById(id);el('payload').value='persist me';el('payload').dispatchEvent(new Event('input',{bubbles:true}));el('ink').value='#123456';el('ink').dispatchEvent(new Event('input',{bubbles:true}));el('size').value='1500';el('size').dispatchEvent(new Event('input',{bubbles:true}));return 1", 'args': []})
+        request(url + '/url', {'url': origin})
+        result = request(url + '/execute/sync', {'script': "const el=id=>document.getElementById(id);return [el('payload').value, el('ink').value, el('size').value, !!document.querySelector('#preview svg')].join('|');", 'args': []})
+        assert result == 'persist me|#123456|1500|true', result
+        print('PASS: refresh preserves the form and regenerates the QR')
+        # Copy image: the write path is stubbed, the blob is real. The
+        # generate and the copy run in separate scripts (the proven shape):
+        # one async task must settle before the next gesture starts.
+        request(url + '/execute/sync', {'script': "document.getElementById('payload').value='copy check';document.getElementById('generate').click();return 1", 'args': []})
+        time.sleep(1.5)
+        result = request(url + '/execute/async', {'script': '''
+            const [done] = arguments;
+            const wait = async f => {for(let i=0;i<200;i++){if(f())return;await new Promise(r=>setTimeout(r,100));}throw Error('timeout: '+document.getElementById('export-status').textContent);};
+            (async()=>{
+                const el=id=>document.getElementById(id);
+                const written=[];
+                Object.defineProperty(navigator,'clipboard',{configurable:true,value:{write:async items=>{for(const it of items){written.push(await it.getType('image/png').then(b=>b.size));}}}});
+                el('copy-image').click();
+                await wait(()=>el('export-status').textContent==='PNG copied to the clipboard.');
+                if(!written.length||written[0]<100)throw Error('png blob not written: '+written.join(','));
+                Object.defineProperty(navigator,'clipboard',{configurable:true,value:{write:async()=>{throw new DOMException('denied','NotAllowedError');}}});
+                el('copy-image').click();
+                await wait(()=>el('export-status').textContent.startsWith('Copy failed:'));
+                if(!el('export-status').textContent.startsWith('Copy failed:'))throw Error('refusal not surfaced');
+                return 'pass';
+            })().then(done, e => done(String(e)));
+        ''', 'args': []})
+        assert result == 'pass', result
+        print('PASS: copy image writes the PNG blob to the clipboard')
+        # Reset drops the saved state and returns to defaults.
+        request(url + '/execute/sync', {'script': "document.getElementById('reset-form').click(); return 1", 'args': []})
+        request(url + '/url', {'url': origin})
+        result = request(url + '/execute/sync', {'script': "const el=id=>document.getElementById(id);return [el('payload').value, el('ink').value, !document.getElementById('export-block').hidden, document.getElementById('preview').matches(':empty')].join('|');", 'args': []})
+        assert result == '|#152537|false|true', result
+        print('PASS: reset form returns to defaults')
         request(url + '/window/rect', {'width': 390, 'height': 844})
         result = request(url + '/execute/async', {'script': '''
             const done = arguments[0];
@@ -235,7 +338,7 @@ def verify(base, origin):
                 for(let n=0;n<100;n++){if(document.querySelector('#preview svg') && !document.getElementById('downloads').hidden)break;await new Promise(r=>setTimeout(r,40));}
                 for(const id of ['tab-scan','payload','generate','download-svg','preview','body','frame'])visible(id);
                 document.getElementById('tab-scan').click();
-                for(const id of ['tab-create','camera-toggle','scan-file','scan-result','scan-kind'])visible(id);
+                for(const id of ['tab-create','camera-toggle','scan-file','scan-result'])visible(id);
                 return 'pass';
             })().then(done, e => done(String(e)));
         ''', 'args': []})

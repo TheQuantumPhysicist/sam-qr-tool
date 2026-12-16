@@ -46,6 +46,8 @@ section, details {
   padding: 1.25rem; box-shadow: 0 1px 2px light-dark(rgba(15, 35, 60, 0.06), rgba(0, 0, 0, 0.4)),
     0 8px 24px light-dark(rgba(15, 35, 60, 0.07), rgba(0, 0, 0, 0.3));
 }
+.section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.section-head h2 { margin: 0; }
 h2, summary { margin: 0 0 1rem; font-size: 1.1rem; font-weight: 700; }
 h2 { text-align: center; font-size: 1.35rem; }
 #text-field { text-align: center; }
@@ -95,17 +97,65 @@ button:active { transform: translateY(1px); }
 :root:not([data-theme]) #theme-toggle .icon-system { display: block; }
 :root[data-theme="light"] #theme-toggle .icon-light { display: block; }
 :root[data-theme="dark"] #theme-toggle .icon-dark { display: block; }
-#downloads:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.5rem; }
-#downloads .hint { flex-basis: 100%; text-align: center; margin: 0; }
+/* The export actions: one primary (Download) and one secondary (Copy)
+   button that match in height and weight. */
+#download-row { display: flex; justify-content: center; align-items: center; gap: 0.6rem; }
+/* The details shrinks to its summary; open, the menu shares its width. */
+#downloads { display: flex; flex-direction: column; align-items: center; background: none; border: 0; padding: 0; box-shadow: none; }
+#downloads > summary::after { content: none; }
+#downloads > summary {
+  display: block; font: inherit; font-weight: 600; color: var(--accent-ink);
+  background: var(--accent); border: 1px solid transparent; border-radius: 0.5rem;
+  padding: 0.6rem 1.1rem; cursor: pointer; list-style: none; line-height: 1.2;
+}
+#downloads > summary::-webkit-details-marker { display: none; }
+#downloads > summary:hover { background: var(--accent-hover); }
+#downloads[open] > summary { margin-bottom: 0.6rem; }
+/* The secondary action matches the primary button's metrics. */
+#copy-image {
+  display: block; margin: 0 auto 0.7rem; background: none; color: var(--accent);
+  border: 1px solid var(--accent); padding: 0.6rem 1.1rem; border-radius: 0.5rem;
+  font-weight: 600; font-size: 1rem; line-height: 1.2;
+}
+#copy-image:hover { background: var(--accent); color: var(--accent-ink); }
+
+/* The open menu is a quiet dropdown card, not four more primary pills. */
+.download-menu {
+  display: flex; flex-direction: column; gap: 0; background: var(--card);
+  border: 1px solid var(--border); border-radius: 0.5rem; overflow: hidden;
+  min-width: 11rem; box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+}
+.download-menu a {
+  display: block; text-align: left; font-weight: 500; color: var(--text);
+  background: none; border: 0; border-radius: 0; padding: 0.5rem 0.9rem;
+}
+.download-menu a:hover { background: var(--field); }
+.download-menu a:active { transform: none; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 1rem 0; width: 100%; }
+/* Breathing room between the reveal box and the download area. */
+#export-block { margin-top: 1.2rem; }
 #gallery, #templates { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.8rem; }
 #gallery img { width: 1.7rem; height: 1.7rem; display: block; }
 #logo-preview { width: 3rem; height: 3rem; object-fit: contain; margin-bottom: 0.8rem; }
 #preview svg { display: block; width: 100%; height: auto; }
 [role=status] { min-height: 1.4em; margin: 0.6rem 0; color: var(--muted); font-size: 0.9rem; }
+[role=status].error { color: #e3342f; font-weight: 600; }
 .scan-caption { font-weight: 600; font-size: 0.92rem; margin-bottom: 0.4rem; }
-#scan-result { display: block; border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.55rem; background: var(--field); min-height: 2.6rem; overflow-wrap: anywhere; }
-#scan-kind { margin: 0.7rem 0 0; color: var(--accent); font-weight: 600; }
-#scan-status { min-height: 0; margin: 0.6rem 0 0; }
+#scan-result, #shown-payload { display: block; border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.55rem; background: var(--field); min-height: 2.6rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+#preview { padding: 0.75rem; }
+#preview-actions { display: flex; justify-content: center; align-items: center; gap: 0.5rem; margin: 0.75rem auto 0; }
+#reveal-payload { display: block; }
+#preview-details { max-width: 22rem; margin: 0.8rem auto 0; text-align: left; }
+#preview-info { margin-top: 0.7rem; }
+#scan-status { min-height: 0; margin: 0.6rem 0 0; text-align: center; }
+#preview:empty::before { content: "Your QR code will appear here"; display: block; text-align: center; padding: 3rem 1rem; color: var(--muted); font-style: italic; border: 1px dashed var(--border); border-radius: 0.5rem; }
+#scan-result:empty::before { content: "Scanned QR code will appear here"; color: var(--muted); font-style: italic; }
+#scan-info, #preview-info { border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.7rem 0.9rem; background: var(--field); margin-top: 0.7rem; }
+#scan-info p { margin: 0 0 0.3rem; font-size: 0.88rem; }
+#scan-info p:last-child { margin: 0; }
+#scan-info p.scan-type { color: var(--accent); font-weight: 600; }
+.camera-area { text-align: center; }
+.scan.drop-target { outline: 3px dashed var(--accent); outline-offset: -6px; }
 .or { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0; color: var(--muted); font-size: 0.8rem; font-weight: 700; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 #camera { display: block; width: 100%; max-width: 22rem; margin: 0.8rem auto 0; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--bg); transition: border-color 0.2s ease, box-shadow 0.2s ease; }
@@ -121,4 +171,8 @@ button:active { transform: translateY(1px); }
 #scan-progress.caught #scan-progress-fill { width: 100%; background: #38c172; animation: none; }
 @media (prefers-reduced-motion: reduce) { #scan-progress.live #scan-progress-fill { animation: none; opacity: 0.35; } }
 /* Last so it wins ties with class rules like .panel { display: grid }. */
-[hidden] { display: none; }
+/* The ONE visibility mechanism: the hidden attribute beats every display
+   rule (id selectors included), so conditional blocks stay linked. */
+[hidden] { display: none !important; }
+
+.chip { white-space: nowrap; }

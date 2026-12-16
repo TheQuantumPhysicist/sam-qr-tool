@@ -1,9 +1,11 @@
-use super::element;
+use super::{element, listen};
 use sam_qr_tool::artwork::style::{Ball, Body, EyePaint, Frame, GradientKind, Logo, Paint, Style};
 use sam_qr_tool::content::{self, Fields, TYPES};
 use strum::IntoEnumIterator;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use web_sys::{Document, Element, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement};
+use web_sys::{
+    Document, Element, HtmlButtonElement, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement,
+};
 
 fn option(doc: &Document, parent: &Element, value: &str) -> Result<(), JsValue> {
     let opt = doc.create_element("option")?;
@@ -406,7 +408,162 @@ fn show_logo(doc: &Document, data: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-pub fn mount(doc: &Document) -> Result<(), JsValue> {
+// The localStorage key holding the serialized form state.
+const FORM_KEY: &str = "form";
+
+// Control ids persisted across reloads (plus the dynamic field-N set).
+const PERSIST_IDS: &[&str] = &[
+    "payload",
+    "kind",
+    "size",
+    "body",
+    "frame",
+    "ball",
+    "gradient",
+    "ink",
+    "ink2",
+    "custom-eyes",
+    "eye-color",
+    "logo-data",
+    "logo-size",
+    "logo-clear",
+    "logo-style",
+];
+
+// The current value of any form control: checkboxes report their checked
+// state, everything else its value.
+fn control_value(el: &Element) -> Option<String> {
+    if let Some(input) = el.dyn_ref::<HtmlInputElement>() {
+        if input.type_() == "checkbox" {
+            return Some(input.checked().to_string());
+        }
+        return Some(input.value());
+    }
+    if let Some(select) = el.dyn_ref::<HtmlSelectElement>() {
+        return Some(select.value());
+    }
+    el.dyn_ref::<HtmlTextAreaElement>().map(|area| area.value())
+}
+
+fn set_control(el: &Element, value: &JsValue) -> bool {
+    if let Some(input) = el.dyn_ref::<HtmlInputElement>() {
+        if input.type_() == "checkbox" {
+            input.set_checked(value.as_bool().unwrap_or(false));
+            return true;
+        }
+        if let Some(text) = value.as_string() {
+            input.set_value(&text);
+            return true;
+        }
+        return false;
+    }
+    if let Some(select) = el.dyn_ref::<HtmlSelectElement>() {
+        if let Some(text) = value.as_string() {
+            select.set_value(&text);
+            return true;
+        }
+        return false;
+    }
+    if let Some(area) = el.dyn_ref::<HtmlTextAreaElement>()
+        && let Some(text) = value.as_string()
+    {
+        area.set_value(&text);
+        return true;
+    }
+    false
+}
+
+fn save_form(doc: &Document) -> Result<(), JsValue> {
+    let window = doc.default_view().ok_or("Window unavailable")?;
+    // Storage refusal (privacy modes) skips saving; the form still works.
+    let Some(storage) = window.local_storage()? else {
+        return Ok(());
+    };
+    let state = js_sys::Object::new();
+    for id in PERSIST_IDS {
+        let Some(el) = doc.get_element_by_id(id) else {
+            continue;
+        };
+        if let Some(value) = control_value(&el) {
+            js_sys::Reflect::set(&state, &(*id).into(), &value.into())?;
+        }
+    }
+    // The dynamic per-type fields: field-0..N exist only for some types.
+    // The dynamic per-type fields: consecutive ids from field-0 upward.
+    let mut index = 0;
+    loop {
+        let Some(el) = doc.get_element_by_id(&format!("field-{index}")) else {
+            break;
+        };
+        if let Some(value) = control_value(&el) {
+            js_sys::Reflect::set(&state, &(el.id().into()), &value.into())?;
+        }
+        index += 1;
+    }
+    let json = js_sys::JSON::stringify(&state)?;
+    let Some(json) = json.as_string() else {
+        return Ok(());
+    };
+    storage.set_item(FORM_KEY, &json)?;
+    Ok(())
+}
+
+fn restore_form(doc: &Document) -> Result<bool, JsValue> {
+    let window = doc.default_view().ok_or("Window unavailable")?;
+    let storage = match window.local_storage() {
+        Ok(Some(storage)) => storage,
+        // Privacy modes refuse storage; the form simply starts fresh.
+        Ok(None) => return Ok(false),
+        Err(e) => {
+            web_sys::console::error_1(&format!("Form persistence unavailable: {e:?}").into());
+            return Ok(false);
+        }
+    };
+    let Some(saved) = storage.get_item(FORM_KEY)? else {
+        return Ok(false);
+    };
+    let state = match js_sys::JSON::parse(&saved) {
+        Ok(state) => state.dyn_into::<js_sys::Object>()?,
+        Err(e) => {
+            web_sys::console::error_1(&"Saved form state was corrupt; defaults restored.".into());
+            let _ = e;
+            return Ok(false);
+        }
+    };
+    let keys = js_sys::Object::keys(&state);
+    let mut restored = false;
+    // Two passes: the kind first (its change re-renders the fields), then
+    // every other control including the freshly rendered fields.
+    for kind_pass in [true, false] {
+        for i in 0..keys.length() {
+            let key = keys.get(i);
+            let Some(key) = key.as_string() else { continue };
+            if kind_pass != (key == "kind") {
+                continue;
+            }
+            let value = js_sys::Reflect::get(&state, &(key.clone().into()))?;
+            let Some(el) = doc.get_element_by_id(&key) else {
+                continue;
+            };
+            if set_control(&el, &value) {
+                // The dependent UI (field render, ink2 sync, readout) follows.
+                el.dispatch_event(&web_sys::Event::new("change")?)?;
+                restored = true;
+            }
+        }
+    }
+    // The restored logo data URL: refresh its preview image.
+    if let Some(el) = doc.get_element_by_id("logo-data")
+        && let Some(input) = el.dyn_ref::<HtmlInputElement>()
+        && !input.value().is_empty()
+    {
+        // Preview refresh is cosmetic; a failure leaves the stale image.
+        let _ = show_logo(doc, &input.value());
+    }
+    Ok(restored)
+}
+
+pub fn mount(doc: &Document) -> Result<bool, JsValue> {
     // The resolution slider echoes its pixel value, Monkey-style.
     let size = element::<HtmlInputElement>(doc, "size")?;
     let size_value = element::<Element>(doc, "size-value")?;
@@ -416,11 +573,21 @@ pub fn mount(doc: &Document) -> Result<(), JsValue> {
             size_value.set_text_content(Some(&format!("{} Px", size.value())));
         })
     };
+    // Both events: the drag echoes live; a programmatic change (the form
+    // restore) re-syncs the readout so it can never disagree.
     size.add_event_listener_with_callback("input", listener.as_ref().unchecked_ref())?;
+    size.add_event_listener_with_callback("change", listener.as_ref().unchecked_ref())?;
     listener.forget();
     let kind = element::<HtmlSelectElement>(doc, "kind")?;
     for name in TYPES {
         option(doc, &kind, name)?;
+        // The option's value is its text, so the rebranded label pins the
+        // stable kind string for saves and encoding.
+        if *name == "Twitter" {
+            let last = kind.last_element_child().ok_or("Missing option")?;
+            last.set_attribute("value", "Twitter")?;
+            last.set_text_content(Some("Twitter / X"));
+        }
     }
     let doc2 = doc.clone();
     let kind2 = kind.clone();
@@ -532,6 +699,7 @@ pub fn mount(doc: &Document) -> Result<(), JsValue> {
                 set(&doc2, "ink2", ink2)?;
                 let _ = element::<HtmlInputElement>(&doc2, "ink2")
                     .map(|ink2| ink2.set_disabled(*gradient == "None"));
+                save_form(&doc2)?;
                 element::<web_sys::HtmlElement>(&doc2, "generate")?.click();
                 Ok(())
             })();
@@ -550,7 +718,36 @@ pub fn mount(doc: &Document) -> Result<(), JsValue> {
     });
     remove.add_event_listener_with_callback("click", listener.as_ref().unchecked_ref())?;
     listener.forget();
-    Ok(())
+
+    // Any edit anywhere re-serializes the form into storage; storage refusal
+    // (privacy modes) was logged at restore, per-edit it stays silent.
+    let save_doc = doc.clone();
+    listen(doc, "input", move || {
+        let _ = save_form(&save_doc);
+    })?;
+    let change_doc = doc.clone();
+    listen(doc, "change", move || {
+        let _ = save_form(&change_doc);
+    })?;
+
+    // The reset button drops the saved state and reloads to the defaults.
+    let reset = element::<HtmlButtonElement>(doc, "reset-form")?;
+    let reset_doc = doc.clone();
+    listen(&reset, "click", move || {
+        let window = match reset_doc.default_view() {
+            Some(window) => window,
+            None => return,
+        };
+        if let Ok(Some(storage)) = window.local_storage() {
+            // A storage refusal still resets the live form via the reload.
+            let _ = storage.remove_item(FORM_KEY);
+        }
+        if let Err(e) = window.location().reload() {
+            web_sys::console::error_1(&e);
+        }
+    })?;
+
+    restore_form(doc)
 }
 
 pub fn payload(doc: &Document) -> Result<String, JsValue> {
@@ -559,13 +756,22 @@ pub fn payload(doc: &Document) -> Result<String, JsValue> {
     for (i, spec) in content::fields(&kind)?.iter().enumerate() {
         let name = spec.split('|').next().ok_or("Missing field name")?;
         let id = format!("field-{i}");
-        let value = if spec.contains('|') {
+        let mut value = if spec.contains('|') {
             element::<HtmlSelectElement>(doc, &id)?.value()
         } else if ["Message", "Notes"].contains(&name) {
             element::<HtmlTextAreaElement>(doc, &id)?.value()
         } else {
             element::<HtmlInputElement>(doc, &id)?.value()
         };
+        // The URL kinds encode this field through url(), whose https://
+        // smoothing is mirrored here so the field shows what gets encoded.
+        if name == "Website URL" && matches!(kind.as_str(), "Website" | "YouTube" | "Facebook") {
+            let smoothed = content::smoothed(&value);
+            if smoothed != value {
+                element::<HtmlInputElement>(doc, &id)?.set_value(&smoothed);
+                value = smoothed;
+            }
+        }
         fields.insert(name.into(), value);
     }
     content::encode(

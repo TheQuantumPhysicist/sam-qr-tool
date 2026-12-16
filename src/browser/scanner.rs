@@ -1,11 +1,11 @@
-use super::{element, listen};
+use super::{element, listen, listen_event};
 use sam_qr_tool::decode::rgba;
 use sam_qr_tool::decode::scan::{Attempt, frame_attempts};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    CanvasRenderingContext2d, Document, Element, HtmlButtonElement, HtmlCanvasElement,
+    CanvasRenderingContext2d, Document, Element, HtmlButtonElement, HtmlCanvasElement, HtmlElement,
     HtmlInputElement, HtmlVideoElement, ImageBitmap, MediaStream, MediaStreamConstraints,
     MediaStreamTrack, MediaTrackConstraints, Window,
 };
@@ -40,7 +40,7 @@ struct View {
     video: HtmlVideoElement,
     status: Element,
     result: Element,
-    kind: Element,
+    info: HtmlElement,
     progress: Element,
     toggle: HtmlButtonElement,
     state: RefCell<Camera>,
@@ -62,18 +62,13 @@ impl View {
         self.status.set_text_content(message);
     }
     fn show_result(&self, text: &str) {
-        let parsed = sam_qr_tool::content::parse::classify(text);
         self.result.set_text_content(Some(text));
-        let line = if parsed.summary.is_empty() {
-            parsed.kind.clone()
-        } else {
-            format!("{}: {}", parsed.kind, parsed.summary)
-        };
-        self.kind.set_text_content(Some(&line));
+        super::fill_payload_info(&self.info, &self.doc, text);
     }
     fn clear_result(&self) {
         self.result.set_text_content(None);
-        self.kind.set_text_content(None);
+        self.info.set_text_content(None);
+        self.info.set_hidden(true);
     }
     // A successful read releases the camera but freezes the viewfinder on
     // the last frame with the green flash, so the signal is actually seen.
@@ -94,6 +89,76 @@ impl View {
             Camera::Starting(token) => Rc::ptr_eq(token, id),
             Camera::Live(_) | Camera::Off => false,
         }
+    }
+    // Shared by the file input and clipboard pastes: decode one image file.
+    fn decode_file(self: &Rc<Self>, file: &web_sys::File, source: &str) {
+        self.end(Some(&format!("Reading the {source} image…")));
+        self.clear_result();
+        // Own every handle: the spawned task must not borrow the method frame.
+        let v = Rc::clone(self);
+        let file = file.clone();
+        let source = source.to_owned();
+        spawn_local(async move {
+            let result = async {
+                let bitmap: ImageBitmap =
+                    JsFuture::from(v.window.create_image_bitmap_with_blob(&file)?)
+                        .await?
+                        .dyn_into()?;
+                // The same magnified-crop plan as the camera: small codes in
+                // large uploaded images decode on the crop attempts.
+                let mut found = None;
+                let mut last_error = None;
+                for attempt in frame_attempts(bitmap.width(), bitmap.height()) {
+                    match v.scan(&attempt, |ctx| {
+                        ctx.draw_image_with_image_bitmap_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                            &bitmap,
+                            f64::from(attempt.source_x),
+                            f64::from(attempt.source_y),
+                            f64::from(attempt.source_w),
+                            f64::from(attempt.source_h),
+                            0.,
+                            0.,
+                            f64::from(attempt.canvas_w),
+                            f64::from(attempt.canvas_h),
+                        )
+                    }) {
+                        Ok(Some(text)) => {
+                            found = Some(text);
+                            break;
+                        }
+                        Ok(None) => (),
+                        Err(e) => {
+                            last_error.get_or_insert(e);
+                        }
+                    }
+                }
+                bitmap.close();
+                match found {
+                    Some(text) => Ok(Some(text)),
+                    None => match last_error {
+                        Some(e) => Err(e),
+                        None => Ok(None),
+                    },
+                }
+            }
+            .await;
+            // The outcome names its source so a paste or drop is never
+            // mistaken for a silent no-op.
+            match result {
+                Ok(Some(text)) => {
+                    v.status
+                        .set_text_content(Some(&format!("QR code found in the {source} image.")));
+                    v.show_result(&text);
+                }
+                Ok(None) => v
+                    .status
+                    .set_text_content(Some(&format!("No QR code found in the {source} image."))),
+                Err(e) => v.status.set_text_content(Some(&format!(
+                    "Could not read the {source} image: {}",
+                    error(&e)
+                ))),
+            }
+        });
     }
     // One decode attempt: draw the plan's source rectangle into its canvas,
     // then decode. The plan itself is pure Rust (decode::scan).
@@ -258,7 +323,7 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
         video: element(doc, "camera")?,
         status: element(doc, "scan-status")?,
         result: element(doc, "scan-result")?,
-        kind: element(doc, "scan-kind")?,
+        info: element(doc, "scan-info")?,
         progress: element(doc, "scan-progress")?,
         toggle: element(doc, "camera-toggle")?,
         state: RefCell::new(Camera::Off),
@@ -302,67 +367,78 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
     // release the camera when the scanner view is hidden.
     let stop = v.clone();
     let selection = input.clone();
+    let change_view = v.clone();
     listen(&input, "change", move || {
-        v.end(Some("Reading image…"));
-        v.clear_result();
-        let Some(file) = selection.files().and_then(|fs| fs.get(0)) else {
-            v.status.set_text_content(Some("No file selected."));
+        match selection.files().and_then(|fs| fs.get(0)) {
+            Some(file) => change_view.decode_file(&file, "uploaded"),
+            None => change_view.end(Some("No file selected.")),
+        }
+    })?;
+
+    // Drag-and-drop: an image file dropped anywhere scans it too. dragover
+    // must be prevented or the browser navigates to the file.
+    let over_view = v.clone();
+    listen_event::<web_sys::DragEvent>(&v.window, "dragover", move |event| {
+        event.prevent_default();
+        if let Ok(section) = element::<Element>(&over_view.doc, "scan-block") {
+            // Class-only cosmetic failure; the drop still works.
+            section.set_class_name("scan drop-target");
+        }
+    })?;
+    let leave_view = v.clone();
+    listen_event::<web_sys::DragEvent>(&v.window, "dragleave", move |_event| {
+        if let Ok(section) = element::<Element>(&leave_view.doc, "scan-block") {
+            section.set_class_name("scan");
+        }
+    })?;
+    let drop_view = v.clone();
+    listen_event::<web_sys::DragEvent>(&v.window, "drop", move |event| {
+        event.prevent_default();
+        if let Ok(section) = element::<Element>(&drop_view.doc, "scan-block") {
+            section.set_class_name("scan");
+        }
+        let Some(data) = event.data_transfer() else {
             return;
         };
-        let v = v.clone();
-        spawn_local(async move {
-            let result = async {
-                let bitmap: ImageBitmap =
-                    JsFuture::from(v.window.create_image_bitmap_with_blob(&file)?)
-                        .await?
-                        .dyn_into()?;
-                // The same magnified-crop plan as the camera: small codes in
-                // large uploaded images decode on the crop attempts.
-                let mut found = None;
-                let mut last_error = None;
-                for attempt in frame_attempts(bitmap.width(), bitmap.height()) {
-                    match v.scan(&attempt, |ctx| {
-                        ctx.draw_image_with_image_bitmap_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-                            &bitmap,
-                            f64::from(attempt.source_x),
-                            f64::from(attempt.source_y),
-                            f64::from(attempt.source_w),
-                            f64::from(attempt.source_h),
-                            0.,
-                            0.,
-                            f64::from(attempt.canvas_w),
-                            f64::from(attempt.canvas_h),
-                        )
-                    }) {
-                        Ok(Some(text)) => {
-                            found = Some(text);
-                            break;
-                        }
-                        Ok(None) => (),
-                        Err(e) => {
-                            last_error.get_or_insert(e);
-                        }
-                    }
-                }
-                bitmap.close();
-                match found {
-                    Some(text) => Ok(Some(text)),
-                    None => match last_error {
-                        Some(e) => Err(e),
-                        None => Ok(None),
-                    },
+        let Some(files) = data.files() else {
+            return;
+        };
+        for i in 0..files.length() {
+            let Some(file) = files.get(i) else { continue };
+            if !file.type_().starts_with("image/") {
+                continue;
+            }
+            drop_view.decode_file(&file, "dropped");
+            if let Ok(tab) = element::<HtmlButtonElement>(&drop_view.doc, "tab-scan") {
+                tab.click();
+            }
+            break;
+        }
+    })?;
+
+    // Pasting an image anywhere scans it and reveals the result, switching
+    // to the scan tab so the field is in view.
+    let paste_view = v.clone();
+    listen_event::<web_sys::ClipboardEvent>(&v.window, "paste", move |event| {
+        let Some(clipboard) = event.clipboard_data() else {
+            return;
+        };
+        let items = clipboard.items();
+        for i in 0..items.length() {
+            let Some(item) = items.get(i) else { continue };
+            if !item.type_().starts_with("image/") {
+                continue;
+            }
+            if let Ok(Some(file)) = item.get_as_file() {
+                paste_view.decode_file(&file, "pasted");
+                // Structural invariant: the scan tab exists; a missing tab
+                // only skips the auto-switch, never the decode.
+                if let Ok(tab) = element::<HtmlButtonElement>(&paste_view.doc, "tab-scan") {
+                    tab.click();
                 }
             }
-            .await;
-            match result {
-                Ok(Some(text)) => {
-                    v.status.set_text_content(Some("QR code found."));
-                    v.show_result(&text);
-                }
-                Ok(None) => v.status.set_text_content(Some("No QR code found.")),
-                Err(e) => v.status.set_text_content(Some(&error(&e))),
-            }
-        });
+            break;
+        }
     })?;
     Ok(Rc::new(move || stop.end(None)))
 }

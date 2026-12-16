@@ -6,15 +6,25 @@ fn kind_of(text: &str) -> String {
     classify(text).kind
 }
 
-fn summary_of(text: &str) -> String {
-    classify(text).summary
+// The value of one labeled field, if the classification carries it.
+fn field_of(text: &str, label: &str) -> String {
+    classify(text)
+        .fields
+        .into_iter()
+        .find(|(k, _)| k == label)
+        .map(|(_, v)| v)
+        .unwrap_or_default()
+}
+
+fn field_count(text: &str) -> usize {
+    classify(text).fields.len()
 }
 
 #[test]
 fn website_and_plain_text() {
     assert_eq!(kind_of("https://example.com/pay?x=1"), "Website");
     assert_eq!(kind_of("http://insecure.example"), "Website");
-    assert_eq!(summary_of("https://example.com"), "");
+    assert_eq!(field_count("https://example.com"), 0);
     assert_eq!(kind_of("hello world"), "Plain text");
     assert_eq!(kind_of("  padded text  "), "Plain text");
     assert_eq!(kind_of(""), "Plain text");
@@ -24,13 +34,34 @@ fn website_and_plain_text() {
 fn payment_schemes_carry_the_address_and_fields() {
     let scanned = classify("bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH?amount=0.001&label=tip");
     assert_eq!(scanned.kind, "Bitcoin payment request");
+    assert_eq!(scanned.fields.len(), 3);
     assert_eq!(
-        scanned.summary,
-        "address 1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH; amount 0.001; label tip"
+        field_of(
+            "bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH?amount=0.001&label=tip",
+            "Address"
+        ),
+        "1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"
+    );
+    assert_eq!(
+        field_of(
+            "bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH?amount=0.001&label=tip",
+            "Amount"
+        ),
+        "0.001"
+    );
+    assert_eq!(
+        field_of(
+            "bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH?amount=0.001&label=tip",
+            "Label"
+        ),
+        "tip"
     );
     let monero = classify("monero:4A5B6C7D8E?tx_amount=12.5");
     assert_eq!(monero.kind, "Monero payment request");
-    assert!(monero.summary.contains("amount 12.5"));
+    assert_eq!(
+        field_of("monero:4A5B6C7D8E?tx_amount=12.5", "Amount"),
+        "12.5"
+    );
     assert_eq!(
         kind_of("ethereum:0xabc?value=100"),
         "Ethereum payment request"
@@ -47,14 +78,13 @@ fn payment_schemes_carry_the_address_and_fields() {
     // Address case must survive: base58 is case-sensitive.
     let raw = "bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH";
     assert_eq!(
-        classify(raw).summary,
-        "address 1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"
+        field_of(raw, "Address"),
+        "1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"
     );
     // Unknown query keys are ignored, not shown.
-    let scanned = classify("bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH?extra=1");
     assert_eq!(
-        scanned.summary,
-        "address 1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"
+        field_count("bitcoin:1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH?extra=1"),
+        1
     );
 }
 
@@ -65,6 +95,7 @@ fn bare_address_shapes_recognized() {
         kind_of("33JmhSVWYZfmyqoJYatWCwSfqAVLQdXXGW"),
         "Bitcoin address"
     );
+    assert_eq!(field_count("33JmhSVWYZfmyqoJYatWCwSfqAVLQdXXGW"), 0);
     assert_eq!(
         kind_of("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"),
         "Bitcoin address"
@@ -91,52 +122,93 @@ fn bare_address_shapes_recognized() {
 fn wifi_fields_parse_with_escapes() {
     let scanned = classify("WIFI:T:WPA;S:My Net;P:pass;H:false;;");
     assert_eq!(scanned.kind, "Wi-Fi network");
-    assert_eq!(scanned.summary, "SSID My Net; security WPA; password pass");
-    // Escaped separators stay inside the value.
-    let scanned = classify(r"WIFI:T:WPA;S:back\;yard;P:pa\;ss;;");
     assert_eq!(
-        scanned.summary,
-        r"SSID back;yard; security WPA; password pa;ss"
+        field_of("WIFI:T:WPA;S:My Net;P:pass;H:false;;", "SSID"),
+        "My Net"
+    );
+    assert_eq!(
+        field_of("WIFI:T:WPA;S:My Net;P:pass;H:false;;", "Security"),
+        "WPA"
+    );
+    assert_eq!(
+        field_of("WIFI:T:WPA;S:My Net;P:pass;H:false;;", "Password"),
+        "pass"
+    );
+    // Escaped separators stay inside the value.
+    assert_eq!(
+        field_of(r"WIFI:T:WPA;S:back\;yard;P:pa\;ss;;", "SSID"),
+        r"back;yard"
+    );
+    assert_eq!(
+        field_of(r"WIFI:T:WPA;S:back\;yard;P:pa\;ss;;", "Password"),
+        r"pa;ss"
     );
     // Open networks have no password field.
-    assert_eq!(
-        classify("WIFI:T:nopass;S:Free;;").summary,
-        "SSID Free; security nopass"
-    );
+    assert_eq!(field_count("WIFI:T:nopass;S:Free;;"), 2);
+    assert_eq!(field_of("WIFI:T:nopass;S:Free;;", "SSID"), "Free");
 }
 
 #[test]
 fn contact_and_calendar_payloads() {
     let vcard = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\nN:Lovelace;Ada;;;\r\nEND:VCARD";
     assert_eq!(classify(vcard).kind, "Contact card");
-    assert_eq!(classify(vcard).summary, "Ada Lovelace");
+    assert_eq!(field_of(vcard, "Name"), "Ada Lovelace");
     // N: fallback when FN is missing.
     let n_only = "BEGIN:VCARD\r\nN:Lovelace;Ada;;;\r\nEND:VCARD";
-    assert_eq!(classify(n_only).summary, "Lovelace, Ada");
+    assert_eq!(field_of(n_only, "Name"), "Lovelace, Ada");
     let mecard = "MECARD:N:Doe,John;TEL:13075551212;";
     assert_eq!(classify(mecard).kind, "Contact card");
-    assert_eq!(classify(mecard).summary, "Doe,John");
+    assert_eq!(field_of(mecard, "Name"), "Doe,John");
     let event = "BEGIN:VCALENDAR\r\nSUMMARY:Standup meeting\r\nEND:VCALENDAR";
     assert_eq!(classify(event).kind, "Calendar event");
-    assert_eq!(classify(event).summary, "Standup meeting");
+    assert_eq!(field_of(event, "Summary"), "Standup meeting");
 }
 
 #[test]
 fn email_phone_sms_location() {
     let scanned = classify("mailto:user@example.com?subject=Hi&body=Yo");
     assert_eq!(scanned.kind, "Email message");
-    assert_eq!(scanned.summary, "to user@example.com; subject Hi; body Yo");
+    assert_eq!(scanned.fields.len(), 3);
     assert_eq!(
-        classify("mailto:user@example.com").summary,
-        "to user@example.com"
+        field_of("mailto:user@example.com?subject=Hi&body=Yo", "To"),
+        "user@example.com"
+    );
+    assert_eq!(
+        field_of("mailto:user@example.com?subject=Hi&body=Yo", "Subject"),
+        "Hi"
+    );
+    assert_eq!(
+        field_of("mailto:user@example.com?subject=Hi&body=Yo", "Body"),
+        "Yo"
+    );
+    assert_eq!(
+        field_of("mailto:user@example.com", "To"),
+        "user@example.com"
     );
     assert_eq!(kind_of("tel:+15551234567"), "Phone number");
-    assert_eq!(summary_of("tel:+15551234567"), "+15551234567");
-    let sms = classify("smsto:+15551234567:hello there");
+    assert_eq!(field_of("tel:+15551234567", "Number"), "+15551234567");
+    let sms = classify("sms:+15551234567?body=hello%20there");
     assert_eq!(sms.kind, "SMS message");
-    assert_eq!(sms.summary, "to +15551234567; hello there");
+    assert_eq!(
+        field_of("sms:+15551234567?body=hello%20there", "To"),
+        "+15551234567"
+    );
+    assert_eq!(
+        field_of("sms:+15551234567?body=hello%20there", "Message"),
+        "hello%20there"
+    );
+    let smsto = classify("smsto:+15551234567:hello there");
+    assert_eq!(smsto.kind, "SMS message");
+    assert_eq!(
+        field_of("smsto:+15551234567:hello there", "To"),
+        "+15551234567"
+    );
+    assert_eq!(
+        field_of("smsto:+15551234567:hello there", "Message"),
+        "hello there"
+    );
     assert_eq!(kind_of("geo:52.1,4.9"), "Map location");
-    assert_eq!(summary_of("geo:52.1,4.9"), "52.1,4.9");
+    assert_eq!(field_of("geo:52.1,4.9", "Coordinates"), "52.1,4.9");
 }
 
 #[rstest]

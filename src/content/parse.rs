@@ -3,17 +3,21 @@
 // mirror the encoder in this module. No regex: hand-coded shape predicates
 // with explicit length bounds and allowed character sets.
 
-/// The scanned payload's type and a compact field summary.
+/// The scanned payload's type and its labeled fields, ready for a
+/// structured display ("Type: ..." plus one row per field).
 pub struct Scanned {
     pub kind: String,
-    pub summary: String,
+    pub fields: Vec<(String, String)>,
 }
 
 impl Scanned {
-    fn new(kind: &str, summary: String) -> Self {
+    fn new(kind: &str, fields: Vec<(&str, String)>) -> Self {
         Self {
             kind: kind.to_owned(),
-            summary,
+            fields: fields
+                .into_iter()
+                .map(|(label, value)| (label.to_owned(), value))
+                .collect(),
         }
     }
 }
@@ -69,64 +73,72 @@ pub fn classify(text: &str) -> Scanned {
     }
     if lower.starts_with("mailto:") {
         let (to, params) = query(&trimmed["mailto:".len()..]);
-        let mut summary = vec![format!("to {to}")];
+        let mut fields = vec![("To", to.to_owned())];
         for (key, value) in &params {
             match key.as_str() {
-                "subject" | "body" => summary.push(format!("{key} {value}")),
+                "subject" => fields.push(("Subject", value.to_owned())),
+                "body" => fields.push(("Body", value.to_owned())),
                 _ => (),
             }
         }
-        return Scanned::new("Email message", summary.join("; "));
+        return Scanned::new("Email message", fields);
     }
     if lower.starts_with("tel:") {
-        return Scanned::new("Phone number", trimmed["tel:".len()..].trim().to_owned());
+        return Scanned::new(
+            "Phone number",
+            vec![("Number", trimmed["tel:".len()..].trim().to_owned())],
+        );
     }
     if lower.starts_with("sms:") {
         // The encoder emits sms:{number}?body={message}.
         let (number, params) = query(&trimmed["sms:".len()..]);
-        let mut summary = vec![format!("to {number}")];
+        let mut fields = vec![("To", number.to_owned())];
         for (key, value) in &params {
             if key == "body" {
-                summary.push(format!("message {value}"));
+                fields.push(("Message", value.to_owned()));
             }
         }
-        return Scanned::new("SMS message", summary.join("; "));
+        return Scanned::new("SMS message", fields);
     }
     if lower.starts_with("smsto:") {
         let rest = &trimmed["smsto:".len()..];
         return match rest.split_once(':') {
-            Some((number, message)) => {
-                Scanned::new("SMS message", format!("to {number}; {message}"))
-            }
-            None => Scanned::new("SMS message", rest.to_owned()),
+            Some((number, message)) => Scanned::new(
+                "SMS message",
+                vec![("To", number.to_owned()), ("Message", message.to_owned())],
+            ),
+            None => Scanned::new("SMS message", vec![("To", rest.to_owned())]),
         };
     }
     if lower.starts_with("geo:") {
-        return Scanned::new("Map location", trimmed["geo:".len()..].to_owned());
+        return Scanned::new(
+            "Map location",
+            vec![("Coordinates", trimmed["geo:".len()..].to_owned())],
+        );
     }
     if lower.starts_with("http://") || lower.starts_with("https://") {
-        return Scanned::new("Website", String::new());
+        return Scanned::new("Website", Vec::new());
     }
     if upper.starts_with("BEGIN:VCARD") {
         return vcard(trimmed);
     }
     if upper.starts_with("BEGIN:VCALENDAR") {
-        return summary_line(trimmed, "SUMMARY:", "Calendar event");
+        return summary_line(trimmed, "SUMMARY:", "Calendar event", "Summary");
     }
     if upper.starts_with("MECARD:") {
         // MeCard fields are ';'-separated segments; N: holds the name.
         for segment in trimmed["MECARD:".len()..].split(';') {
             if ascii_prefix_matches(segment, "N:") {
-                return Scanned::new("Contact card", segment[2..].to_owned());
+                return Scanned::new("Contact card", vec![("Name", segment[2..].to_owned())]);
             }
         }
-        return Scanned::new("Contact card", String::new());
+        return Scanned::new("Contact card", Vec::new());
     }
     if let Some(kind) = bare_address(trimmed) {
         // The raw string is the address itself; the field already shows it.
-        return Scanned::new(kind, String::new());
+        return Scanned::new(kind, Vec::new());
     }
-    Scanned::new("Plain text", String::new())
+    Scanned::new("Plain text", Vec::new())
 }
 
 fn payment(rest: &str, amount_key: &str, coin: &str) -> Scanned {
@@ -134,22 +146,22 @@ fn payment(rest: &str, amount_key: &str, coin: &str) -> Scanned {
         Some((addr, query)) => (addr, Some(query)),
         None => (rest, None),
     };
-    let mut summary = vec![format!("address {addr}")];
+    let mut fields = vec![("Address", addr.to_owned())];
     for pair in params.unwrap_or_default().split('&') {
         if let Some((key, value)) = pair.split_once('=') {
             let name = if key == amount_key {
-                "amount"
+                "Amount"
             } else {
                 match key {
-                    "label" => "label",
-                    "message" => "message",
+                    "label" => "Label",
+                    "message" => "Message",
                     _ => continue,
                 }
             };
-            summary.push(format!("{name} {value}"));
+            fields.push((name, value.to_owned()));
         }
     }
-    Scanned::new(&format!("{coin} payment request"), summary.join("; "))
+    Scanned::new(&format!("{coin} payment request"), fields)
 }
 
 // Splits an address from its query string and the query into key/value pairs.
@@ -203,28 +215,28 @@ fn wifi(rest: &str) -> Scanned {
             }
         }
     }
-    let mut summary = vec![format!("SSID {ssid}")];
+    let mut fields = vec![("SSID", ssid)];
     if !security.is_empty() {
-        summary.push(format!("security {security}"));
+        fields.push(("Security", security));
     }
     if !password.is_empty() {
-        summary.push(format!("password {password}"));
+        fields.push(("Password", password));
     }
     if hidden == "true" {
-        summary.push("hidden".to_owned());
+        fields.push(("Hidden", "yes".to_owned()));
     }
-    Scanned::new("Wi-Fi network", summary.join("; "))
+    Scanned::new("Wi-Fi network", fields)
 }
 
 // First line matching the prefix decides the summary; used for vCalendar.
-fn summary_line(text: &str, prefix: &str, kind: &str) -> Scanned {
+fn summary_line(text: &str, prefix: &str, kind: &str, label: &str) -> Scanned {
     for line in text.lines() {
         if ascii_prefix_matches(line, prefix) {
             let value = line[prefix.len()..].trim();
-            return Scanned::new(kind, value.replace(',', ", "));
+            return Scanned::new(kind, vec![(label, value.replace(',', ", "))]);
         }
     }
-    Scanned::new(kind, String::new())
+    Scanned::new(kind, Vec::new())
 }
 
 fn vcard(text: &str) -> Scanned {
@@ -232,7 +244,7 @@ fn vcard(text: &str) -> Scanned {
     let mut name = None;
     for line in text.lines() {
         if ascii_prefix_matches(line, "FN:") {
-            return Scanned::new("Contact card", line[3..].trim().to_owned());
+            return Scanned::new("Contact card", vec![("Name", line[3..].trim().to_owned())]);
         }
         if name.is_none() && ascii_prefix_matches(line, "N:") {
             name = Some(
@@ -244,7 +256,10 @@ fn vcard(text: &str) -> Scanned {
             );
         }
     }
-    Scanned::new("Contact card", name.unwrap_or_default())
+    Scanned::new(
+        "Contact card",
+        name.map(|n| vec![("Name", n)]).unwrap_or_default(),
+    )
 }
 
 // Bare cryptocurrency addresses, most specific shape first.
