@@ -112,7 +112,9 @@ fn escaped(s: &str, special: &str) -> String {
 pub fn smoothed(s: &str) -> String {
     let trimmed = s.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("https://") || lower.starts_with("http://") {
+    // Any explicit scheme (https, ftp, ...) is left untouched; only a bare
+    // domain gains https://.
+    if lower.contains("://") {
         trimmed.to_owned()
     } else {
         format!("https://{trimmed}")
@@ -121,13 +123,23 @@ pub fn smoothed(s: &str) -> String {
 
 fn url(s: &str) -> Result<String, &'static str> {
     let trimmed = s.trim();
-    // A bare domain is smoothed into https:// automatically; only a real
-    // defect (whitespace, empty host) errors.
+    // A bare domain is smoothed into https:// automatically; any explicit
+    // scheme passes through with its case kept. Only a real defect
+    // (whitespace, empty host, malformed scheme) errors.
     let full = smoothed(trimmed);
-    let rest = full
-        .strip_prefix("https://")
-        .or_else(|| full.strip_prefix("http://"))
+    let scheme_end = full
+        .to_ascii_lowercase()
+        .find("://")
         .ok_or("Enter a complete URL without spaces, like https://example.com.")?;
+    let scheme = &full[..scheme_end];
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    {
+        return Err("Enter a complete URL without spaces, like https://example.com.");
+    }
+    let rest = &full[scheme_end + 3..];
     if rest.split(['/', '?', '#']).next().is_none_or(str::is_empty)
         || full.chars().any(char::is_whitespace)
     {

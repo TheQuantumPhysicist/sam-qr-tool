@@ -273,7 +273,6 @@ pub fn start() -> Result<(), JsValue> {
     let shown = element::<HtmlElement>(&doc, "shown-payload")?;
     let details_wrap = element::<HtmlElement>(&doc, "preview-details")?;
     let preview_info = element::<HtmlElement>(&doc, "preview-info")?;
-    let summary = element::<Element>(&doc, "download-summary")?;
     let downloads = element::<HtmlElement>(&doc, "downloads")?;
     let svg_link = element::<HtmlAnchorElement>(&doc, "download-svg")?;
     let png_link = element::<HtmlAnchorElement>(&doc, "download-png")?;
@@ -420,20 +419,6 @@ pub fn start() -> Result<(), JsValue> {
                 fill_payload_info(&preview_info, &doc, &last_payload.borrow());
                 details_wrap.set_hidden(false);
                 reveal2.set_text_content(Some("Hide QR contents"));
-            }
-        })?;
-    }
-    // The single Download control remembers the last chosen format.
-    for (id, name) in [
-        ("download-svg", "SVG"),
-        ("download-png", "PNG"),
-        ("download-pdf", "PDF"),
-        ("download-eps", "EPS"),
-    ] {
-        listen(&element::<HtmlAnchorElement>(&doc, id)?.into(), "click", {
-            let summary = summary.clone();
-            move || {
-                summary.set_text_content(Some(&format!("Download {name}")));
             }
         })?;
     }

@@ -96,6 +96,27 @@ fn all_types(#[case] seed: u64) {
 #[case("  a.dev  ", "https://a.dev")]
 #[case("HTTP://Example.com", "HTTP://Example.com")]
 #[case("https://x.dev/path?q=1", "https://x.dev/path?q=1")]
+#[case("ftp://example.com", "ftp://example.com")]
+#[case("FTP://Example.com", "FTP://Example.com")]
 fn url_smoothing_mirrors_the_encode_rule(#[case] given: &str, #[case] want: &str) {
     assert_eq!(smoothed(given), want);
+}
+
+#[test]
+fn explicit_schemes_pass_through_and_validate() {
+    let mut f = Fields::new();
+    f.insert("Website URL".into(), "ftp://example.com".into());
+    assert_eq!(
+        encode("Website", "", &f).unwrap(),
+        "ftp://example.com".to_owned()
+    );
+    f.insert("Website URL".into(), "FTP://Example.com".into());
+    assert_eq!(
+        encode("Website", "", &f).unwrap(),
+        "FTP://Example.com".to_owned()
+    );
+    for bad in ["a b://example.com", "://example.com", "https://"] {
+        f.insert("Website URL".into(), bad.into());
+        assert!(encode("Website", "", &f).is_err(), "{bad}");
+    }
 }
