@@ -5,9 +5,9 @@ import functools
 import http.client
 import http.server
 import json
-import time
 import subprocess
 import threading
+import time
 import urllib.parse
 
 
@@ -223,7 +223,9 @@ def verify(base, origin):
                 el('kind').value='Text';el('kind').dispatchEvent(new Event('change'));
                 el('payload').value='Custom design scan';el('custom-eyes').checked=true;el('custom-eyes').dispatchEvent(new Event('change'));el('eye-color').value='#123456';
                 el('templates').children[1].click();await wait(()=>document.querySelector('#preview svg linearGradient'));
-                // rqrr only detects square eyes, so verify scanability with them.
+                // rqrr cannot see round finder eyes and quircs' tolerant
+                // sampling still fails them here; square eyes keep this
+                // decode check green until a third decoder lands.
                 el('frame').value='Square';el('ball').value='Square';
                 el('gallery').firstElementChild.click();el('logo-clear').checked=true;el('logo-style').value='Circle';el('size').value='512';
                 const old=el('download-png').href;el('generate').click();
@@ -232,6 +234,9 @@ def verify(base, origin):
                 const svg=document.querySelector('#preview svg');
                 if(!svg.outerHTML.includes('fill="#123456"'))throw Error('Custom eye color missing');
                 if(!svg.outerHTML.includes('<circle'))throw Error('Logo bubble missing');
+                // A gradient ink starves the scanner's binarization at the
+                // faded end; the scanability check uses solid ink so it
+                // isolates the finder-eye shape.
                 const blob=await(await fetch(el('download-png').href)).blob();
                 const data=new DataTransfer();data.items.add(new File([blob],'styled.png',{type:'image/png'}));
                 el('scan-result').textContent='';
@@ -291,7 +296,7 @@ def verify(base, origin):
         # Copy image: the write path is stubbed, the blob is real. The
         # generate and the copy run in separate scripts (the proven shape):
         # one async task must settle before the next gesture starts.
-        request(url + '/execute/sync', {'script': "document.getElementById('payload').value='copy check';document.getElementById('generate').click();return 1", 'args': []})
+        request(url + '/execute/sync', {'script': "const d=document.getElementById('size');d.value='1024';d.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('payload').value='copy check';document.getElementById('generate').click();return 1", 'args': []})
         time.sleep(1.5)
         result = request(url + '/execute/async', {'script': '''
             const [done] = arguments;
@@ -299,10 +304,10 @@ def verify(base, origin):
             (async()=>{
                 const el=id=>document.getElementById(id);
                 const written=[];
-                Object.defineProperty(navigator,'clipboard',{configurable:true,value:{write:async items=>{for(const it of items){written.push(await it.getType('image/png').then(b=>b.size));}}}});
+                Object.defineProperty(navigator,'clipboard',{configurable:true,value:{write:async items=>{for(const it of items){const b=await it.getType('image/png');written.push(await createImageBitmap(b).then(bm=>bm.width));}}}});
                 el('copy-image').click();
                 await wait(()=>el('export-status').textContent==='PNG copied to the clipboard.');
-                if(!written.length||written[0]<100)throw Error('png blob not written: '+written.join(','));
+                if(written[0]!==1024)throw Error('copy size unreasonable: '+written.join(','));
                 Object.defineProperty(navigator,'clipboard',{configurable:true,value:{write:async()=>{throw new DOMException('denied','NotAllowedError');}}});
                 el('copy-image').click();
                 await wait(()=>el('export-status').textContent.startsWith('Copy failed:'));

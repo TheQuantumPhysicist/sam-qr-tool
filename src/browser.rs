@@ -123,9 +123,12 @@ async fn copy_png(doc: &Document) -> Result<(), JsValue> {
     if !js_sys::Reflect::has(&navigator, &"clipboard".into()).unwrap_or(false) {
         return Err("Copy to clipboard is not supported in this browser.".into());
     }
+    // The browser builds the blob itself from the already-rasterized PNG;
+    // re-rendering the SVG here raced its decode and failed onerror.
     let png = element::<HtmlAnchorElement>(doc, "download-png")?;
-    // The browser builds the blob itself from the data URL; hand-built
-    // blobs fail the clipboard's read-back (DataError).
+    if png.href().is_empty() {
+        return Err("Generate a QR code before copying.".into());
+    }
     let response = JsFuture::from(window.fetch_with_str(&png.href()))
         .await?
         .dyn_into::<web_sys::Response>()?;
@@ -257,6 +260,11 @@ fn tabs(doc: &Document, stop_camera: Rc<dyn Fn()>) -> Result<(), JsValue> {
 }
 
 pub fn start() -> Result<(), JsValue> {
+    // Panics abort wasm without any output; surface them in the console
+    // so traps carry their message back to tooling.
+    #[cfg(target_arch = "wasm32")]
+    std::panic::set_hook(Box::new(console_error_panic_hook::hook));
+
     let doc = web_sys::window()
         .and_then(|w| w.document())
         .ok_or("Document unavailable")?;

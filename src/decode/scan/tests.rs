@@ -107,11 +107,13 @@ fn small_code_is_found_on_the_center_crop() {
     let frame = code_frame("Sam QR tiny code", 4096, 3072, 200, (1948, 1436), 0);
     let attempts = frame_attempts(4096, 3072);
     let whole = draw_attempt(&frame, 4096, &attempts[0]);
+    // The whole frame downscales to 800 px for the attempt budget, too
+    // fine for a 200-px code; the magnified center crop is what recovers it.
     assert_eq!(
         rgba(attempts[0].canvas_w, attempts[0].canvas_h, &whole).unwrap(),
         None
     );
-    // The magnified center crop is what recovers it.
+    // The magnified center crop recovers it.
     assert_eq!(
         scan_frame(&frame, 4096, 3072),
         Some("Sam QR tiny code".to_owned())

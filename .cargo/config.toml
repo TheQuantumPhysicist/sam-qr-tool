@@ -1,0 +1,4 @@
+# Chromium-embedded engines give wasm ~1 MiB of stack; quircs and
+# other C-ported decoders overflow it on camera-frame-sized images.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=8388608"]

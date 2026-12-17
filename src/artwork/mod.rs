@@ -102,7 +102,15 @@ impl Artwork {
         let mut balls = String::new();
         for (ex, ey) in [(4, 4), (w - 3, 4), (4, w - 3)] {
             frames.push_str(&style.frame.ring(ex, ey));
-            balls.push_str(&style.ball.core(ex + 2, ey + 2));
+            // Square and rounded balls overflow a diamond ring's hole
+            // (corners reach 2.12 modules; the hole allows 1.77 along
+            // its diagonal), so inside diamond frames they render as
+            // diamonds to keep the eye decodable.
+            let ball = match style.frame {
+                Frame::Diamond => Ball::Diamond,
+                _ => style.ball,
+            };
+            balls.push_str(&ball.core(ex + 2, ey + 2));
         }
         let mut svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}" viewBox="0 0 {n} {n}">{defs}"#

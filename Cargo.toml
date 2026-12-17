@@ -25,7 +25,9 @@ panic = "abort"
 
 [dependencies]
 qrcode = { version = "0.15", default-features = false }
+quircs = "0.10.3"
 rqrr = { version = "0.11", default-features = false }
+rxing = "0.9.4"
 strum = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -34,6 +36,30 @@ js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window", "Document", "Element", "Storage", "HtmlInputElement", "HtmlTextAreaElement", "HtmlAnchorElement", "HtmlSelectElement", "HtmlElement", "HtmlButtonElement", "HtmlVideoElement", "HtmlImageElement", "FileReader", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageBitmap", "ImageData", "MediaDevices", "Navigator", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaTrackConstraints", "ClipboardEvent", "KeyboardEvent", "DataTransfer", "DataTransferItem", "DataTransferItemList", "DragEvent", "DomTokenList", "FileList", "File", "Location", "Blob", "BlobPropertyBag", "Clipboard", "ClipboardItem", "Response", "console"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+chromiumoxide = "0.7"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+futures = "0.3"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 randomness = { workspace = true }
 rstest = { workspace = true }
+resvg = "0.45"
+
+[target.wasm32-unknown-unknown.dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["wasmbind", "clock", "std"] }
+console_error_panic_hook = "0.1.7"
+
+[features]
+host-tools = []
+
+[[bin]]
+name = "cdp-probe"
+path = "tests/cdp_probe.rs"
+required-features = ["host-tools"]
+test = false
+bench = false
+
+[dev-dependencies]
+png = "0.18.1"
