@@ -40,6 +40,7 @@ struct View {
     doc: Document,
     video: HtmlVideoElement,
     status: Element,
+    mark: HtmlElement,
     result: Element,
     info: HtmlElement,
     progress: Element,
@@ -56,10 +57,24 @@ impl View {
             Camera::Starting(_) | Camera::Off => (),
         }
     }
+    // The verdict mark beside the status text: a green check on a read,
+    // a red cross on a miss, cleared on every new attempt.
+    fn mark_pass(&self) {
+        self.mark.set_class_name("pass");
+        self.mark.set_hidden(false);
+    }
+    fn mark_fail(&self) {
+        self.mark.set_class_name("fail");
+        self.mark.set_hidden(false);
+    }
+    fn mark_clear(&self) {
+        self.mark.set_hidden(true);
+    }
     // Teardown for stop, cancel, page hide, and errors. The camera button label
     // carries the running state, so a plain stop clears the status line.
     fn end(&self, message: Option<&str>) {
         self.release();
+        self.mark_clear();
         self.video.set_src_object(None);
         self.video.set_hidden(true);
         self.video.set_class_name("");
@@ -80,6 +95,7 @@ impl View {
     // the last frame with the green flash, so the signal is actually seen.
     fn finish_read(&self, text: &str) {
         self.release();
+        self.mark_pass();
         self.show_result(text);
         self.video.set_class_name("caught");
         self.progress.set_class_name("caught");
@@ -143,17 +159,24 @@ impl View {
             // mistaken for a silent no-op.
             match result {
                 Ok(Some(text)) => {
+                    v.mark_pass();
                     v.status
                         .set_text_content(Some(&format!("QR code found in the {source} image.")));
                     v.show_result(&text);
                 }
-                Ok(None) => v
-                    .status
-                    .set_text_content(Some(&format!("No QR code found in the {source} image."))),
-                Err(e) => v.status.set_text_content(Some(&format!(
-                    "Could not read the {source} image: {}",
-                    error(&e)
-                ))),
+                Ok(None) => {
+                    v.mark_fail();
+                    v.status.set_text_content(Some(&format!(
+                        "No QR code found in the {source} image."
+                    )));
+                }
+                Err(e) => {
+                    v.mark_fail();
+                    v.status.set_text_content(Some(&format!(
+                        "Could not read the {source} image: {}",
+                        error(&e)
+                    )));
+                }
             }
         });
     }
@@ -298,7 +321,7 @@ impl View {
 // Feeds an attempt plan to a draw-and-decode closure: the first successful
 // decode wins; otherwise the first error is surfaced; otherwise no code.
 fn run_attempts(
-    attempts: impl Iterator<Item = Attempt>,
+    attempts: impl IntoIterator<Item = Attempt>,
     mut draw: impl FnMut(&Attempt) -> Result<Option<String>, JsValue>,
 ) -> Result<Option<String>, JsValue> {
     let mut last_error = None;
@@ -327,7 +350,8 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
         window: doc.default_view().ok_or("Window unavailable")?,
         doc: doc.clone(),
         video: element(doc, "camera")?,
-        status: element(doc, "scan-status")?,
+        status: element(doc, "scan-status-text")?,
+        mark: element::<HtmlElement>(doc, "scan-mark")?,
         result: element(doc, "scan-result")?,
         info: element(doc, "scan-info")?,
         progress: element(doc, "scan-progress")?,

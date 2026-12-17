@@ -350,6 +350,7 @@ pub fn start() -> Result<(), JsValue> {
                 pdf_link.clone(),
                 eps_link.clone(),
             );
+            let size = size.clone();
             spawn_local(async move {
                 match generate(&doc).await {
                     Ok(exports) => {

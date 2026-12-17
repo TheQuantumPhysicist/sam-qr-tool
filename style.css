@@ -148,6 +148,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 1rem 0; width: 100%
 #preview-details { max-width: 22rem; margin: 0.8rem auto 0; text-align: left; }
 #preview-info { margin-top: 0.7rem; }
 #scan-status { min-height: 0; margin: 0.6rem 0 0; text-align: center; }
+#scan-mark { display: inline-flex; vertical-align: -0.28rem; margin-right: 0.45rem; }
+#scan-mark svg { display: none; }
+#scan-mark.pass .mark-pass { display: block; }
+#scan-mark.fail .mark-fail { display: block; }
 #preview:empty::before { content: "Your QR code will appear here"; display: block; text-align: center; padding: 3rem 1rem; color: var(--muted); font-style: italic; border: 1px dashed var(--border); border-radius: 0.5rem; }
 #scan-result:empty::before { content: "Scanned QR code will appear here"; color: var(--muted); font-style: italic; }
 #scan-info, #preview-info { border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.7rem 0.9rem; background: var(--field); margin-top: 0.7rem; }
