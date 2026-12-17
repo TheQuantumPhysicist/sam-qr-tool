@@ -1,6 +1,6 @@
 mod print;
 pub mod style;
-pub use style::{Ball, Body, Bubble, EyePaint, Frame, GradientKind, Logo, Paint, Style};
+pub use style::{Ball, Body, Bubble, EyePaint, Frame, GradientKind, Logo, LogoMode, Paint, Style};
 
 use qrcode::{Color, EcLevel, QrCode};
 
@@ -35,6 +35,16 @@ impl Artwork {
             })
     }
 
+    // Square and rounded balls overflow a diamond ring's hole (corners
+    // reach 2.12 modules; the hole allows 1.77 along its diagonal), so
+    // diamond frames render every ball as a diamond to keep the eye decodable.
+    fn effective_ball(frame: Frame, ball: Ball) -> Ball {
+        match frame {
+            Frame::Diamond => Ball::Diamond,
+            Frame::Square | Frame::Rounded | Frame::Circle => ball,
+        }
+    }
+
     fn validate_size(&self, pixels: u32) -> Result<(), &'static str> {
         if !(64..=4096).contains(&pixels)
             || usize::try_from(pixels).map_err(|_| "Invalid size")? < self.width()
@@ -48,21 +58,9 @@ impl Artwork {
 
     pub fn svg(&self, pixels: u32, style: &Style) -> Result<String, &'static str> {
         self.validate_size(pixels)?;
-        let ink = style.paint.color();
-        if !style::color_ok(ink) {
-            return Err("Choose six-digit hexadecimal colors.");
-        }
-        let eye_color = match &style.eyes {
-            EyePaint::Same => ink,
-            EyePaint::Solid(color) => color,
-        };
-        if !style::color_ok(eye_color) {
-            return Err("Choose six-digit hexadecimal colors.");
-        }
-        if let Some(paper) = &style.paper
-            && !style::color_ok(paper)
-        {
-            return Err("Choose six-digit hexadecimal colors.");
+        style::hex(style.paint.color())?;
+        if let Some(paper) = &style.paper {
+            style::hex(paper)?;
         }
         if let Some(logo) = &style.logo {
             style::valid_logo(&logo.data)?;
@@ -72,21 +70,20 @@ impl Artwork {
         let (body_fill, defs) = style::paint_defs(&style.paint, n)?;
         let eye_fill = match &style.eyes {
             EyePaint::Same => body_fill.clone(),
-            EyePaint::Solid(color) => format!(r#"fill="{color}""#),
+            EyePaint::Solid(color) => format!(r##"fill="#{}""##, style::hex(color)?),
         };
         let mut body = String::new();
         // Only an excavating logo removes modules; otherwise it draws over the code.
-        let excavated = style
-            .logo
-            .as_ref()
-            .filter(|logo| logo.excavate)
-            .map(|logo| logo.box_on(n));
+        let skip_box = style.logo.as_ref().and_then(|logo| match logo.mode {
+            LogoMode::Excavate => Some(logo.box_on(n)),
+            LogoMode::Overlay => None,
+        });
         for (x, y) in self.modules() {
             // Finder patterns with separators sit in the three 11x11 corners.
             if (x < 11 && y < 11) || (x + 11 >= n && y < 11) || (x < 11 && y + 11 >= n) {
                 continue;
             }
-            if let Some((ox, oy, side)) = excavated {
+            if let Some((ox, oy, side)) = skip_box {
                 // Invariant: module indexes of a QR matrix always fit u32.
                 let (px, py) = (
                     f64::from(u32::try_from(x).expect("module index fits u32")) + 0.5,
@@ -102,15 +99,7 @@ impl Artwork {
         let mut balls = String::new();
         for (ex, ey) in [(4, 4), (w - 3, 4), (4, w - 3)] {
             frames.push_str(&style.frame.ring(ex, ey));
-            // Square and rounded balls overflow a diamond ring's hole
-            // (corners reach 2.12 modules; the hole allows 1.77 along
-            // its diagonal), so inside diamond frames they render as
-            // diamonds to keep the eye decodable.
-            let ball = match style.frame {
-                Frame::Diamond => Ball::Diamond,
-                _ => style.ball,
-            };
-            balls.push_str(&ball.core(ex + 2, ey + 2));
+            balls.push_str(&Self::effective_ball(style.frame, style.ball).core(ex + 2, ey + 2));
         }
         let mut svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}" viewBox="0 0 {n} {n}">{defs}"#

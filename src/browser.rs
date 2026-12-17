@@ -34,7 +34,7 @@ fn fill_payload_info(info: &HtmlElement, doc: &Document, text: &str) {
         p.set_text_content(Some(&content));
         let _ = info.append_child(&p);
     };
-    row("scan-type", format!("Type: {}", parsed.kind));
+    row("scan-type", format!("Type: {}", parsed.kind.as_ref()));
     for (label, value) in &parsed.fields {
         row("scan-row", format!("{label}: {value}"));
     }
@@ -286,6 +286,7 @@ pub fn start() -> Result<(), JsValue> {
     let png_link = element::<HtmlAnchorElement>(&doc, "download-png")?;
     let pdf_link = element::<HtmlAnchorElement>(&doc, "download-pdf")?;
     let eps_link = element::<HtmlAnchorElement>(&doc, "download-eps")?;
+    let size = element::<HtmlInputElement>(&doc, "size")?;
     let last_payload: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     let run: Rc<dyn Fn()> = {
         let (
@@ -299,6 +300,7 @@ pub fn start() -> Result<(), JsValue> {
             export_block,
             export_status,
             copy,
+            size,
         ) = (
             doc.clone(),
             status.clone(),
@@ -310,6 +312,7 @@ pub fn start() -> Result<(), JsValue> {
             export_block.clone(),
             export_status.clone(),
             copy.clone(),
+            size.clone(),
         );
         let (svg_link, png_link, pdf_link, eps_link) = (
             svg_link.clone(),
@@ -367,9 +370,7 @@ pub fn start() -> Result<(), JsValue> {
                         // The saved filenames carry the resolution, confirming
                         // what the slider chose is exactly what gets saved.
                         // Invariant: the resolution slider is structural.
-                        let size = element::<HtmlInputElement>(&doc, "size")
-                            .expect("size control exists")
-                            .value();
+                        let size = size.value();
                         svg_link.set_download(&format!("sam-qr-tool-{size}.svg"));
                         png_link.set_download(&format!("sam-qr-tool-{size}.png"));
                         pdf_link.set_download(&format!("sam-qr-tool-{size}.pdf"));
@@ -461,7 +462,6 @@ pub fn start() -> Result<(), JsValue> {
     })?;
     // Releasing the slider refreshes the exports once a QR exists; before
     // that the resolution simply applies to the next Create click.
-    let size = element::<HtmlInputElement>(&doc, "size")?;
     if restored {
         // The restored form re-generates its QR on first paint.
         run();

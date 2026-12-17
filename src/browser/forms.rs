@@ -1,6 +1,8 @@
 use super::{element, listen};
-use sam_qr_tool::artwork::style::{Ball, Body, EyePaint, Frame, GradientKind, Logo, Paint, Style};
-use sam_qr_tool::content::{self, Fields, TYPES};
+use sam_qr_tool::artwork::style::{
+    Ball, Body, EyePaint, Frame, GradientKind, Logo, LogoMode, Paint, Style,
+};
+use sam_qr_tool::content::{self, Fields};
 use strum::IntoEnumIterator;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
@@ -14,12 +16,18 @@ fn option(doc: &Document, parent: &Element, value: &str) -> Result<(), JsValue> 
     Ok(())
 }
 
-fn render_fields(doc: &Document, kind: &str) -> Result<(), JsValue> {
+// The kind select's options are Kind::all()'s serializations, so the value
+// always parses; a corrupt persisted value falls back to Text.
+fn kind_of(value: &str) -> content::Kind {
+    value.parse().unwrap_or(content::Kind::Text)
+}
+
+fn render_fields(doc: &Document, kind: content::Kind) -> Result<(), JsValue> {
     let area = element::<Element>(doc, "fields")?;
     area.set_text_content(None);
     let text = element::<web_sys::HtmlElement>(doc, "text-field")?;
-    text.set_hidden(kind != "Text");
-    for (i, spec) in content::fields(kind)?.iter().enumerate() {
+    text.set_hidden(kind != content::Kind::Text);
+    for (i, spec) in content::fields(kind).iter().enumerate() {
         let mut parts = spec.split('|');
         let label = parts.next().ok_or("Missing field label")?;
         let tag = doc.create_element("label")?;
@@ -579,11 +587,11 @@ pub fn mount(doc: &Document) -> Result<bool, JsValue> {
     size.add_event_listener_with_callback("change", listener.as_ref().unchecked_ref())?;
     listener.forget();
     let kind = element::<HtmlSelectElement>(doc, "kind")?;
-    for name in TYPES {
-        option(doc, &kind, name)?;
+    for value in content::Kind::all() {
+        option(doc, &kind, value.as_ref())?;
         // The option's value is its text, so the rebranded label pins the
         // stable kind string for saves and encoding.
-        if *name == "Twitter" {
+        if value == content::Kind::Twitter {
             let last = kind.last_element_child().ok_or("Missing option")?;
             last.set_attribute("value", "Twitter")?;
             last.set_text_content(Some("Twitter / X"));
@@ -592,13 +600,13 @@ pub fn mount(doc: &Document) -> Result<bool, JsValue> {
     let doc2 = doc.clone();
     let kind2 = kind.clone();
     let listener = Closure::<dyn FnMut()>::new(move || {
-        if let Err(e) = render_fields(&doc2, &kind2.value()) {
+        if let Err(e) = render_fields(&doc2, kind_of(&kind2.value())) {
             web_sys::console::error_1(&e);
         }
     });
     kind.add_event_listener_with_callback("change", listener.as_ref().unchecked_ref())?;
     listener.forget();
-    render_fields(doc, &kind.value())?;
+    render_fields(doc, kind_of(&kind.value()))?;
     for id in ["body", "frame", "ball"] {
         let select = element::<HtmlSelectElement>(doc, id)?;
         let names: Vec<String> = match id {
@@ -751,9 +759,9 @@ pub fn mount(doc: &Document) -> Result<bool, JsValue> {
 }
 
 pub fn payload(doc: &Document) -> Result<String, JsValue> {
-    let kind = element::<HtmlSelectElement>(doc, "kind")?.value();
+    let kind = kind_of(&element::<HtmlSelectElement>(doc, "kind")?.value());
     let mut fields = Fields::new();
-    for (i, spec) in content::fields(&kind)?.iter().enumerate() {
+    for (i, spec) in content::fields(kind).iter().enumerate() {
         let name = spec.split('|').next().ok_or("Missing field name")?;
         let id = format!("field-{i}");
         let mut value = if spec.contains('|') {
@@ -765,7 +773,12 @@ pub fn payload(doc: &Document) -> Result<String, JsValue> {
         };
         // The URL kinds encode this field through url(), whose https://
         // smoothing is mirrored here so the field shows what gets encoded.
-        if name == "Website URL" && matches!(kind.as_str(), "Website" | "YouTube" | "Facebook") {
+        if name == "Website URL"
+            && matches!(
+                kind,
+                content::Kind::Website | content::Kind::YouTube | content::Kind::Facebook
+            )
+        {
             let smoothed = content::smoothed(&value);
             if smoothed != value {
                 element::<HtmlInputElement>(doc, &id)?.set_value(&smoothed);
@@ -775,7 +788,7 @@ pub fn payload(doc: &Document) -> Result<String, JsValue> {
         fields.insert(name.into(), value);
     }
     content::encode(
-        &kind,
+        kind,
         &element::<HtmlTextAreaElement>(doc, "payload")?.value(),
         &fields,
     )
@@ -820,7 +833,11 @@ pub fn style(doc: &Document) -> Result<Style, JsValue> {
         Some(Logo {
             data,
             fraction,
-            excavate: checked("logo-clear")?,
+            mode: if checked("logo-clear")? {
+                LogoMode::Excavate
+            } else {
+                LogoMode::Overlay
+            },
             bubble: element::<HtmlSelectElement>(doc, "logo-style")?
                 .value()
                 .parse()

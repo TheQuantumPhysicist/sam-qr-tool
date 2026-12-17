@@ -170,7 +170,7 @@ fn styled_svg() {
         logo: Some(Logo {
             data: "data:image/png;base64,AAAA".into(),
             fraction: 0.2,
-            excavate: true,
+            mode: LogoMode::Excavate,
             bubble: Bubble::None,
         }),
         ..Style::classic("#102030", "#ffffff")
@@ -182,7 +182,7 @@ fn styled_svg() {
         logo: Some(Logo {
             data: "data:image/png;base64,AAAA".into(),
             fraction: 0.2,
-            excavate: false,
+            mode: LogoMode::Overlay,
             bubble: Bubble::Rounded,
         }),
         ..Style::classic("#102030", "#ffffff")
@@ -200,7 +200,7 @@ fn styled_svg() {
                 logo: Some(Logo {
                     data: "not-a-url".into(),
                     fraction: 0.2,
-                    excavate: true,
+                    mode: LogoMode::Excavate,
                     bubble: Bubble::None
                 }),
                 ..plain
@@ -229,4 +229,17 @@ fn plain_body_length(art: &Artwork, style: &Style) -> usize {
         .next()
         .unwrap()
         .len()
+}
+
+#[test]
+fn diamond_frame_forces_diamond_balls() {
+    let art = Artwork::new("sam").unwrap();
+    let mut style = Style::classic("#000000", "#ffffff");
+    style.frame = Frame::Diamond;
+    style.ball = Ball::Square;
+    let svg = art.svg(256, &style).unwrap();
+    // Square cores would overflow the diamond ring's hole; every rendered
+    // ball must be the diamond shape.
+    assert!(svg.contains(&Ball::Diamond.core(6, 6)));
+    assert!(!svg.contains(&Ball::Square.core(6, 6)));
 }

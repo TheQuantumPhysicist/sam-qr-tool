@@ -3,17 +3,74 @@
 // mirror the encoder in this module. No regex: hand-coded shape predicates
 // with explicit length bounds and allowed character sets.
 
+/// The closed set of scanned payload kinds; strum serializes each to its
+/// display string, so classification cannot emit a typo'd label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::AsRefStr)]
+pub enum ScannedKind {
+    #[strum(serialize = "Website")]
+    Website,
+    #[strum(serialize = "Email message")]
+    EmailMessage,
+    #[strum(serialize = "Phone number")]
+    PhoneNumber,
+    #[strum(serialize = "SMS message")]
+    SmsMessage,
+    #[strum(serialize = "Map location")]
+    MapLocation,
+    #[strum(serialize = "Wi-Fi network")]
+    WiFiNetwork,
+    #[strum(serialize = "Contact card")]
+    ContactCard,
+    #[strum(serialize = "Calendar event")]
+    CalendarEvent,
+    #[strum(serialize = "Bitcoin address")]
+    BitcoinAddress,
+    #[strum(serialize = "Ethereum address")]
+    EthereumAddress,
+    #[strum(serialize = "Monero address")]
+    MoneroAddress,
+    #[strum(serialize = "Solana address")]
+    SolanaAddress,
+    #[strum(serialize = "Bitcoin payment request")]
+    BitcoinPaymentRequest,
+    #[strum(serialize = "Bitcoin Cash payment request")]
+    BitcoinCashPaymentRequest,
+    #[strum(serialize = "Ethereum payment request")]
+    EthereumPaymentRequest,
+    #[strum(serialize = "Litecoin payment request")]
+    LitecoinPaymentRequest,
+    #[strum(serialize = "Solana payment request")]
+    SolanaPaymentRequest,
+    #[strum(serialize = "Monero payment request")]
+    MoneroPaymentRequest,
+    #[strum(serialize = "Plain text")]
+    PlainText,
+}
+
+impl ScannedKind {
+    fn payment(currency: super::Currency) -> ScannedKind {
+        match currency {
+            super::Currency::Bitcoin => Self::BitcoinPaymentRequest,
+            super::Currency::BitcoinCash => Self::BitcoinCashPaymentRequest,
+            super::Currency::Ethereum => Self::EthereumPaymentRequest,
+            super::Currency::Litecoin => Self::LitecoinPaymentRequest,
+            super::Currency::Solana => Self::SolanaPaymentRequest,
+            super::Currency::Monero => Self::MoneroPaymentRequest,
+        }
+    }
+}
+
 /// The scanned payload's type and its labeled fields, ready for a
 /// structured display ("Type: ..." plus one row per field).
 pub struct Scanned {
-    pub kind: String,
+    pub kind: ScannedKind,
     pub fields: Vec<(String, String)>,
 }
 
 impl Scanned {
-    fn new(kind: &str, fields: Vec<(&str, String)>) -> Self {
+    fn new(kind: ScannedKind, fields: Vec<(&str, String)>) -> Self {
         Self {
-            kind: kind.to_owned(),
+            kind,
             fields: fields
                 .into_iter()
                 .map(|(label, value)| (label.to_owned(), value))
@@ -21,17 +78,6 @@ impl Scanned {
         }
     }
 }
-
-// (scheme, query key carrying the amount, display coin) — mirrors the
-// Cryptocurrency encoder.
-const PAYMENT_SCHEMES: &[(&str, &str, &str)] = &[
-    ("bitcoin", "amount", "Bitcoin"),
-    ("bitcoincash", "amount", "Bitcoin Cash"),
-    ("litecoin", "amount", "Litecoin"),
-    ("solana", "amount", "Solana"),
-    ("monero", "tx_amount", "Monero"),
-    ("ethereum", "value", "Ethereum"),
-];
 
 const BASE58: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BECH32: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -57,7 +103,8 @@ pub fn classify(text: &str) -> Scanned {
     let lower = trimmed.to_ascii_lowercase();
     let upper = trimmed.to_ascii_uppercase();
 
-    for (scheme, amount_key, coin) in PAYMENT_SCHEMES {
+    for currency in super::Currency::all() {
+        let (scheme, amount_key, _) = currency.spec();
         // The scheme is ASCII, so slicing the original at scheme.len() + 1
         // stays on a char boundary and keeps the address's original case.
         if lower.starts_with(scheme)
@@ -65,7 +112,7 @@ pub fn classify(text: &str) -> Scanned {
             && trimmed.as_bytes().get(scheme.len()) == Some(&b':')
         {
             let rest = &trimmed[scheme.len() + 1..];
-            return payment(rest, amount_key, coin);
+            return payment(rest, amount_key, currency);
         }
     }
     if lower.starts_with("wifi:") {
@@ -74,18 +121,17 @@ pub fn classify(text: &str) -> Scanned {
     if lower.starts_with("mailto:") {
         let (to, params) = query(&trimmed["mailto:".len()..]);
         let mut fields = vec![("To", to.to_owned())];
-        for (key, value) in &params {
-            match key.as_str() {
-                "subject" => fields.push(("Subject", value.to_owned())),
-                "body" => fields.push(("Body", value.to_owned())),
-                _ => (),
-            }
+        if let Some(subject) = take(&params, "subject") {
+            fields.push(("Subject", subject.to_owned()));
         }
-        return Scanned::new("Email message", fields);
+        if let Some(body) = take(&params, "body") {
+            fields.push(("Body", body.to_owned()));
+        }
+        return Scanned::new(ScannedKind::EmailMessage, fields);
     }
     if lower.starts_with("tel:") {
         return Scanned::new(
-            "Phone number",
+            ScannedKind::PhoneNumber,
             vec![("Number", trimmed["tel:".len()..].trim().to_owned())],
         );
     }
@@ -93,75 +139,79 @@ pub fn classify(text: &str) -> Scanned {
         // The encoder emits sms:{number}?body={message}.
         let (number, params) = query(&trimmed["sms:".len()..]);
         let mut fields = vec![("To", number.to_owned())];
-        for (key, value) in &params {
-            if key == "body" {
-                fields.push(("Message", value.to_owned()));
-            }
+        if let Some(body) = take(&params, "body") {
+            fields.push(("Message", body.to_owned()));
         }
-        return Scanned::new("SMS message", fields);
+        return Scanned::new(ScannedKind::SmsMessage, fields);
     }
     if lower.starts_with("smsto:") {
         let rest = &trimmed["smsto:".len()..];
         return match rest.split_once(':') {
             Some((number, message)) => Scanned::new(
-                "SMS message",
+                ScannedKind::SmsMessage,
                 vec![("To", number.to_owned()), ("Message", message.to_owned())],
             ),
-            None => Scanned::new("SMS message", vec![("To", rest.to_owned())]),
+            None => Scanned::new(ScannedKind::SmsMessage, vec![("To", rest.to_owned())]),
         };
     }
     if lower.starts_with("geo:") {
         return Scanned::new(
-            "Map location",
+            ScannedKind::MapLocation,
             vec![("Coordinates", trimmed["geo:".len()..].to_owned())],
         );
     }
     if lower.starts_with("http://") || lower.starts_with("https://") {
-        return Scanned::new("Website", Vec::new());
+        return Scanned::new(ScannedKind::Website, Vec::new());
     }
     if upper.starts_with("BEGIN:VCARD") {
         return vcard(trimmed);
     }
     if upper.starts_with("BEGIN:VCALENDAR") {
-        return summary_line(trimmed, "SUMMARY:", "Calendar event", "Summary");
+        return summary_line(trimmed, "SUMMARY:", ScannedKind::CalendarEvent, "Summary");
     }
     if upper.starts_with("MECARD:") {
         // MeCard fields are ';'-separated segments; N: holds the name.
         for segment in trimmed["MECARD:".len()..].split(';') {
             if ascii_prefix_matches(segment, "N:") {
-                return Scanned::new("Contact card", vec![("Name", segment[2..].to_owned())]);
+                return Scanned::new(
+                    ScannedKind::ContactCard,
+                    vec![("Name", segment[2..].to_owned())],
+                );
             }
         }
-        return Scanned::new("Contact card", Vec::new());
+        return Scanned::new(ScannedKind::ContactCard, Vec::new());
     }
     if let Some(kind) = bare_address(trimmed) {
         // The raw string is the address itself; the field already shows it.
         return Scanned::new(kind, Vec::new());
     }
-    Scanned::new("Plain text", Vec::new())
+    Scanned::new(ScannedKind::PlainText, Vec::new())
 }
 
-fn payment(rest: &str, amount_key: &str, coin: &str) -> Scanned {
-    let (addr, params) = match rest.split_once('?') {
-        Some((addr, query)) => (addr, Some(query)),
-        None => (rest, None),
-    };
+fn payment(rest: &str, amount_key: &str, currency: super::Currency) -> Scanned {
+    let (addr, params) = query(rest);
     let mut fields = vec![("Address", addr.to_owned())];
-    for pair in params.unwrap_or_default().split('&') {
-        if let Some((key, value)) = pair.split_once('=') {
-            let name = if key == amount_key {
-                "Amount"
-            } else {
-                match key {
-                    "label" => "Label",
-                    "message" => "Message",
-                    _ => continue,
-                }
-            };
-            fields.push((name, value.to_owned()));
-        }
+    for (key, value) in &params {
+        let name = if key == amount_key {
+            "Amount"
+        } else {
+            match key.as_str() {
+                "label" => "Label",
+                "message" => "Message",
+                _ => continue,
+            }
+        };
+        fields.push((name, value.to_owned()));
     }
-    Scanned::new(&format!("{coin} payment request"), fields)
+    Scanned::new(ScannedKind::payment(currency), fields)
+}
+
+// The one query-key lookup both the mailto and sms scanners share.
+fn take<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    params
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, value)| value.as_str())
 }
 
 // Splits an address from its query string and the query into key/value pairs.
@@ -180,11 +230,29 @@ fn query(rest: &str) -> (&str, Vec<(String, String)>) {
 
 // WIFI:T:auth;S:ssid;P:pass;H:hidden;; with backslash-escaped separators.
 fn wifi(rest: &str) -> Scanned {
+    // The WIFI spec fixes the key set; unknown keys are ignored, and a
+    // None key commits nothing (so trailing ";;" cannot clobber fields).
+    #[derive(Clone, Copy)]
+    enum Slot {
+        S,
+        T,
+        P,
+        H,
+    }
+    fn slot(c: char) -> Option<Slot> {
+        match c {
+            'S' => Some(Slot::S),
+            'T' => Some(Slot::T),
+            'P' => Some(Slot::P),
+            'H' => Some(Slot::H),
+            _ => None,
+        }
+    }
     let mut ssid = String::new();
     let mut security = String::new();
     let mut password = String::new();
     let mut hidden = String::new();
-    let mut key = ' ';
+    let mut key: Option<Slot> = None;
     let mut value = String::new();
     let mut in_key = true;
     let mut escaped = false;
@@ -197,20 +265,17 @@ fn wifi(rest: &str) -> Scanned {
                 '\\' => escaped = true,
                 ':' if in_key => in_key = false,
                 ';' => {
-                    match key {
-                        'S' => ssid = value.clone(),
-                        'T' => security = value.clone(),
-                        'P' => password = value.clone(),
-                        'H' => hidden = value.clone(),
-                        // The spec fixes the key set; unknown keys are ignored.
-                        _ => (),
+                    match key.take() {
+                        Some(Slot::S) => ssid = value.clone(),
+                        Some(Slot::T) => security = value.clone(),
+                        Some(Slot::P) => password = value.clone(),
+                        Some(Slot::H) => hidden = value.clone(),
+                        None => (),
                     }
                     value.clear();
                     in_key = true;
-                    // Trailing ";;" segments must not clobber stored fields.
-                    key = ' ';
                 }
-                c if in_key => key = c,
+                c if in_key => key = slot(c),
                 c => value.push(c),
             }
         }
@@ -225,11 +290,11 @@ fn wifi(rest: &str) -> Scanned {
     if hidden == "true" {
         fields.push(("Hidden", "yes".to_owned()));
     }
-    Scanned::new("Wi-Fi network", fields)
+    Scanned::new(ScannedKind::WiFiNetwork, fields)
 }
 
 // First line matching the prefix decides the summary; used for vCalendar.
-fn summary_line(text: &str, prefix: &str, kind: &str, label: &str) -> Scanned {
+fn summary_line(text: &str, prefix: &str, kind: ScannedKind, label: &str) -> Scanned {
     for line in text.lines() {
         if ascii_prefix_matches(line, prefix) {
             let value = line[prefix.len()..].trim();
@@ -241,50 +306,50 @@ fn summary_line(text: &str, prefix: &str, kind: &str, label: &str) -> Scanned {
 
 fn vcard(text: &str) -> Scanned {
     // FN: is the display name; N: (family;given) is the fallback.
-    let mut name = None;
-    for line in text.lines() {
-        if ascii_prefix_matches(line, "FN:") {
-            return Scanned::new("Contact card", vec![("Name", line[3..].trim().to_owned())]);
-        }
-        if name.is_none() && ascii_prefix_matches(line, "N:") {
-            name = Some(
-                line[2..]
-                    .trim()
-                    .replace(';', ", ")
-                    .trim_end_matches(", ")
-                    .to_owned(),
-            );
-        }
-    }
+    let name = text
+        .lines()
+        .find(|line| ascii_prefix_matches(line, "FN:"))
+        .map(|line| line[3..].trim().to_owned())
+        .or_else(|| {
+            text.lines()
+                .find(|line| ascii_prefix_matches(line, "N:"))
+                .map(|line| {
+                    line[2..]
+                        .trim()
+                        .replace(';', ", ")
+                        .trim_end_matches(", ")
+                        .to_owned()
+                })
+        });
     Scanned::new(
-        "Contact card",
+        ScannedKind::ContactCard,
         name.map(|n| vec![("Name", n)]).unwrap_or_default(),
     )
 }
 
 // Bare cryptocurrency addresses, most specific shape first.
-fn bare_address(text: &str) -> Option<&'static str> {
+fn bare_address(text: &str) -> Option<ScannedKind> {
     if let Some(data) = text.strip_prefix("bc1")
         && (14..=90).contains(&text.len())
         && only_chars(data, BECH32)
     {
-        return Some("Bitcoin address");
+        return Some(ScannedKind::BitcoinAddress);
     }
     if text.len() == 42 && text.starts_with("0x") && only_chars(&text[2..], HEX) {
-        return Some("Ethereum address");
+        return Some(ScannedKind::EthereumAddress);
     }
     if text.len() == 95 && text.starts_with('4') && only_chars(text, BASE58) {
-        return Some("Monero address");
+        return Some(ScannedKind::MoneroAddress);
     }
     if text.len() >= 26
         && text.len() <= 34
         && (text.starts_with('1') || text.starts_with('3'))
         && only_chars(text, BASE58)
     {
-        return Some("Bitcoin address");
+        return Some(ScannedKind::BitcoinAddress);
     }
     if (32..=44).contains(&text.len()) && only_chars(text, BASE58) {
-        return Some("Solana address");
+        return Some(ScannedKind::SolanaAddress);
     }
     None
 }

@@ -19,6 +19,7 @@ impl Drop for Tracks {
     }
 }
 struct Live {
+    token: Rc<()>,
     _tracks: Tracks,
     window: Window,
     timer: i32,
@@ -47,13 +48,18 @@ struct View {
     frame_logged: RefCell<bool>,
 }
 impl View {
-    // Teardown for stop, cancel, page hide, and errors. The camera button label
-    // carries the running state, so a plain stop clears the status line.
-    fn end(&self, message: Option<&str>) {
+    // Takes ownership of whatever camera state exists, leaving Off: the
+    // single commit point for camera teardown.
+    fn release(&self) {
         match self.state.replace(Camera::Off) {
             Camera::Live(live) => drop(live),
             Camera::Starting(_) | Camera::Off => (),
         }
+    }
+    // Teardown for stop, cancel, page hide, and errors. The camera button label
+    // carries the running state, so a plain stop clears the status line.
+    fn end(&self, message: Option<&str>) {
+        self.release();
         self.video.set_src_object(None);
         self.video.set_hidden(true);
         self.video.set_class_name("");
@@ -73,10 +79,7 @@ impl View {
     // A successful read releases the camera but freezes the viewfinder on
     // the last frame with the green flash, so the signal is actually seen.
     fn finish_read(&self, text: &str) {
-        match self.state.replace(Camera::Off) {
-            Camera::Live(live) => drop(live),
-            Camera::Starting(_) | Camera::Off => (),
-        }
+        self.release();
         self.show_result(text);
         self.video.set_class_name("caught");
         self.progress.set_class_name("caught");
@@ -84,10 +87,13 @@ impl View {
         self.toggle.set_text_content(Some("Start camera"));
         self.status.set_text_content(Some("QR code found."));
     }
+    // Ownership of the video element, checked identically before and after
+    // the Camera::Live commit: the session token answers for both phases.
     fn current(&self, id: &Rc<()>) -> bool {
         match &*self.state.borrow() {
             Camera::Starting(token) => Rc::ptr_eq(token, id),
-            Camera::Live(_) | Camera::Off => false,
+            Camera::Live(live) => Rc::ptr_eq(&live.token, id),
+            Camera::Off => false,
         }
     }
     // Shared by the file input and clipboard pastes: decode one image file.
@@ -106,42 +112,33 @@ impl View {
                         .dyn_into()?;
                 // The same magnified-crop plan as the camera: small codes in
                 // large uploaded images decode on the crop attempts.
-                let mut found = None;
-                let mut last_error = None;
-                for attempt in frame_attempts(bitmap.width(), bitmap.height()) {
-                    match v.scan(&attempt, |ctx| {
-                        ctx.draw_image_with_image_bitmap_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-                            &bitmap,
-                            f64::from(attempt.source_x),
-                            f64::from(attempt.source_y),
-                            f64::from(attempt.source_w),
-                            f64::from(attempt.source_h),
-                            0.,
-                            0.,
-                            f64::from(attempt.canvas_w),
-                            f64::from(attempt.canvas_h),
-                        )
-                    }) {
-                        Ok(Some(text)) => {
-                            found = Some(text);
-                            break;
-                        }
-                        Ok(None) => (),
-                        Err(e) => {
-                            last_error.get_or_insert(e);
-                        }
-                    }
-                }
-                bitmap.close();
-                match found {
-                    Some(text) => Ok(Some(text)),
-                    None => match last_error {
-                        Some(e) => Err(e),
-                        None => Ok(None),
+                let decoded = run_attempts(
+                    frame_attempts(bitmap.width(), bitmap.height()),
+                    |attempt| {
+                        v.scan(attempt, |ctx| {
+                            ctx.draw_image_with_image_bitmap_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                                &bitmap,
+                                f64::from(attempt.source_x),
+                                f64::from(attempt.source_y),
+                                f64::from(attempt.source_w),
+                                f64::from(attempt.source_h),
+                                0.,
+                                0.,
+                                f64::from(attempt.canvas_w),
+                                f64::from(attempt.canvas_h),
+                            )
+                        })
                     },
-                }
+                );
+                bitmap.close();
+                decoded
             }
             .await;
+            // The camera was started while decoding: the live session owns
+            // the status and result now, so this outcome stands down.
+            if !matches!(&*v.state.borrow(), Camera::Off) {
+                return;
+            }
             // The outcome names its source so a paste or drop is never
             // mistaken for a silent no-op.
             match result {
@@ -210,10 +207,11 @@ impl View {
         if !self.current(&id) {
             return Ok(());
         }
+        // The resolution log belongs to the session, not to the page.
+        *self.frame_logged.borrow_mut() = false;
         self.video.set_src_object(Some(&tracks.0));
         self.video.set_hidden(false);
         let playback = self.video.play()?;
-        let stream = tracks.0.clone();
         let weak = Rc::downgrade(self);
         let tick = Closure::new(move || {
             if let Some(v) = weak.upgrade() {
@@ -233,10 +231,8 @@ impl View {
                 }
                 // The attempt order (whole frame, then magnified center crops)
                 // is pure Rust; this loop only feeds it pixels.
-                let mut found = None;
-                let mut last_error = None;
-                for attempt in frame_attempts(w, h) {
-                    match v.scan(&attempt, |ctx| {
+                match run_attempts(frame_attempts(w, h), |attempt| {
+                    v.scan(attempt, |ctx| {
                         ctx.draw_image_with_html_video_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
                             video,
                             f64::from(attempt.source_x),
@@ -248,26 +244,17 @@ impl View {
                             f64::from(attempt.canvas_w),
                             f64::from(attempt.canvas_h),
                         )
-                    }) {
-                        Ok(Some(text)) => {
-                            found = Some(text);
-                            break;
-                        }
-                        Ok(None) => (),
-                        Err(e) => {
-                            last_error.get_or_insert(e);
-                        }
-                    }
-                }
-                match found {
-                    Some(text) => {
+                    })
+                }) {
+                    Ok(Some(text)) => {
                         v.finish_read(&text);
                     }
-                    None => match &last_error {
-                        Some(e)
-                            if e.as_string().as_deref()
-                                == Some(sam_qr_tool::decode::UNREADABLE) =>
-                        {
+                    Ok(None) => {
+                        v.video.set_class_name("");
+                        v.progress.set_class_name("live");
+                    }
+                    Err(e) => match e.as_string().as_deref() {
+                        Some(text) if text == sam_qr_tool::decode::UNREADABLE => {
                             // A pattern is in view but the read failed: the
                             // user is close, so tell them to hold steady.
                             v.status
@@ -275,12 +262,8 @@ impl View {
                             v.video.set_class_name("close");
                             v.progress.set_class_name("close");
                         }
-                        Some(e) => {
-                            v.status.set_text_content(Some(&error(e)));
-                            v.video.set_class_name("");
-                            v.progress.set_class_name("live");
-                        }
-                        None => {
+                        _ => {
+                            v.status.set_text_content(Some(&error(&e)));
                             v.video.set_class_name("");
                             v.progress.set_class_name("live");
                         }
@@ -295,6 +278,7 @@ impl View {
                 250,
             )?;
         self.state.replace(Camera::Live(Live {
+            token: id.clone(),
             _tracks: tracks,
             window: self.window.clone(),
             timer,
@@ -304,13 +288,35 @@ impl View {
         // permission note clears once the stream is live.
         self.status.set_text_content(None);
         if let Err(error_value) = JsFuture::from(playback).await
-            && self.video.src_object().as_ref() == Some(&stream)
+            && self.current(&id)
         {
             self.end(Some(error(&error_value).as_str()));
         }
         Ok(())
     }
 }
+// Feeds an attempt plan to a draw-and-decode closure: the first successful
+// decode wins; otherwise the first error is surfaced; otherwise no code.
+fn run_attempts(
+    attempts: impl Iterator<Item = Attempt>,
+    mut draw: impl FnMut(&Attempt) -> Result<Option<String>, JsValue>,
+) -> Result<Option<String>, JsValue> {
+    let mut last_error = None;
+    for attempt in attempts {
+        match draw(&attempt) {
+            Ok(Some(text)) => return Ok(Some(text)),
+            Ok(None) => (),
+            Err(e) => {
+                last_error.get_or_insert(e);
+            }
+        }
+    }
+    match last_error {
+        Some(e) => Err(e),
+        None => Ok(None),
+    }
+}
+
 fn error(e: &JsValue) -> String {
     e.as_string()
         .unwrap_or_else(|| format!("Scan failed: {e:?}"))
@@ -332,11 +338,10 @@ pub fn mount(doc: &Document) -> Result<Rc<dyn Fn()>, JsValue> {
     let press = v.clone();
     listen(&v.toggle, "click", move || {
         // Exhaustive over Camera: Off starts, Starting cancels, Live stops.
-        let running = match &*press.state.borrow() {
-            Camera::Off => false,
-            Camera::Starting(_) | Camera::Live(_) => true,
-        };
-        if running {
+        if matches!(
+            &*press.state.borrow(),
+            Camera::Starting(_) | Camera::Live(_)
+        ) {
             press.end(None);
         } else {
             press.toggle.set_text_content(Some("Stop camera"));

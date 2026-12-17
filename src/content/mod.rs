@@ -1,39 +1,54 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use strum::{AsRefStr, EnumIter, EnumString};
 
 pub type Fields = BTreeMap<String, String>;
-pub const TYPES: &[&str] = &[
-    "Text",
-    "Website",
-    "Email",
-    "Phone",
-    "SMS",
-    "Wi-Fi",
-    "vCard",
-    "MeCard",
-    "Location",
-    "Facebook",
-    "Twitter",
-    "YouTube",
-    "Event",
-    "Cryptocurrency",
-];
+
+/// The QR content types the form offers. Strum serializes each variant to
+/// the exact select value, so one enum owns the closed set and no encoder
+/// arm can fail with "Unknown QR type".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumIter, EnumString, AsRefStr)]
+pub enum Kind {
+    Text,
+    Website,
+    Email,
+    Phone,
+    #[strum(serialize = "SMS")]
+    Sms,
+    #[strum(serialize = "Wi-Fi")]
+    WiFi,
+    #[strum(serialize = "vCard")]
+    VCard,
+    MeCard,
+    Location,
+    Facebook,
+    Twitter,
+    YouTube,
+    Event,
+    Cryptocurrency,
+}
+
+impl Kind {
+    pub fn all() -> impl Iterator<Item = Kind> {
+        <Kind as strum::IntoEnumIterator>::iter()
+    }
+}
 
 // Field names are also form labels. A vertical bar separates select options.
-pub fn fields(kind: &str) -> Result<&'static [&'static str], &'static str> {
-    Ok(match kind {
-        "Text" => &[],
-        "Website" | "YouTube" => &["Website URL"],
-        "Email" => &["Email address", "Subject", "Message"],
-        "Phone" => &["Phone number"],
-        "SMS" => &["Phone number", "Message"],
-        "Wi-Fi" => &[
+pub fn fields(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::Text => &[],
+        Kind::Website | Kind::YouTube => &["Website URL"],
+        Kind::Email => &["Email address", "Subject", "Message"],
+        Kind::Phone => &["Phone number"],
+        Kind::Sms => &["Phone number", "Message"],
+        Kind::WiFi => &[
             "Network name",
             "Security|WPA|WEP|nopass",
             "Password",
             "Hidden network|No|Yes",
         ],
-        "vCard" => &[
+        Kind::VCard => &[
             "Version|3.0|2.1",
             "First name",
             "Last name",
@@ -52,7 +67,7 @@ pub fn fields(kind: &str) -> Result<&'static [&'static str], &'static str> {
             "Postal code",
             "Country",
         ],
-        "MeCard" => &[
+        Kind::MeCard => &[
             "First name",
             "Last name",
             "Nickname",
@@ -69,17 +84,16 @@ pub fn fields(kind: &str) -> Result<&'static [&'static str], &'static str> {
             "Country",
             "Notes",
         ],
-        "Location" => &["Address", "Latitude", "Longitude"],
-        "Facebook" => &["Action|Profile|Share", "Website URL"],
-        "Twitter" => &["Action|Profile|Tweet", "Profile URL or tweet"],
-        "Event" => &["Event title", "Location", "Start", "End"],
-        "Cryptocurrency" => &[
+        Kind::Location => &["Address", "Latitude", "Longitude"],
+        Kind::Facebook => &["Action|Profile|Share", "Website URL"],
+        Kind::Twitter => &["Action|Profile|Tweet", "Profile URL or tweet"],
+        Kind::Event => &["Event title", "Location", "Start", "End"],
+        Kind::Cryptocurrency => &[
             "Currency|Bitcoin|Bitcoin Cash|Ethereum|Litecoin|Solana|Monero (XMR)",
             "Wallet address",
             "Amount",
         ],
-        _ => return Err("Unknown QR type"),
-    })
+    }
 }
 
 fn percent(s: &str) -> String {
@@ -127,26 +141,19 @@ fn url(s: &str) -> Result<String, &'static str> {
     // scheme passes through with its case kept. Only a real defect
     // (whitespace, empty host, malformed scheme) errors.
     let full = smoothed(trimmed);
-    let scheme_end = full
-        .to_ascii_lowercase()
-        .find("://")
+    let (scheme, rest) = full
+        .split_once("://")
         .ok_or("Enter a complete URL without spaces, like https://example.com.")?;
-    let scheme = &full[..scheme_end];
     if scheme.is_empty()
         || !scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        || rest.split(['/', '?', '#']).next().is_none_or(str::is_empty)
+        || full.chars().any(char::is_whitespace)
     {
         return Err("Enter a complete URL without spaces, like https://example.com.");
     }
-    let rest = &full[scheme_end + 3..];
-    if rest.split(['/', '?', '#']).next().is_none_or(str::is_empty)
-        || full.chars().any(char::is_whitespace)
-    {
-        Err("Enter a complete URL without spaces, like https://example.com.")
-    } else {
-        Ok(full)
-    }
+    Ok(full)
 }
 fn phone(s: &str) -> Result<String, &'static str> {
     let p: String = s.chars().filter(|c| !" ()-.".contains(*c)).collect();
@@ -174,35 +181,74 @@ fn date(s: &str) -> Result<String, &'static str> {
     Ok(format!("{}00", s.replace(['-', ':'], "")))
 }
 
-pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str> {
+/// One domain fact per currency: its URI scheme, amount query key, and
+/// decimal precision. The strum serialization is its display name, so the
+/// scanner mirrors the encoder through this single enum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, EnumIter, AsRefStr)]
+pub enum Currency {
+    #[strum(serialize = "Bitcoin")]
+    Bitcoin,
+    #[strum(serialize = "Bitcoin Cash")]
+    BitcoinCash,
+    #[strum(serialize = "Ethereum")]
+    Ethereum,
+    #[strum(serialize = "Litecoin")]
+    Litecoin,
+    #[strum(serialize = "Solana")]
+    Solana,
+    #[strum(serialize = "Monero (XMR)")]
+    Monero,
+}
+
+impl Currency {
+    pub fn parse(s: &str) -> Result<Self, &'static str> {
+        s.parse::<Self>().map_err(|_| "Choose a currency.")
+    }
+
+    pub fn all() -> impl Iterator<Item = Currency> {
+        <Currency as strum::IntoEnumIterator>::iter()
+    }
+
+    // (URI scheme, amount query key, decimal precision)
+    const fn spec(self) -> (&'static str, &'static str, usize) {
+        match self {
+            Self::Bitcoin => ("bitcoin", "amount", 8),
+            Self::BitcoinCash => ("bitcoincash", "amount", 8),
+            Self::Litecoin => ("litecoin", "amount", 8),
+            Self::Solana => ("solana", "amount", 9),
+            Self::Monero => ("monero", "tx_amount", 12),
+            Self::Ethereum => ("ethereum", "value", 18),
+        }
+    }
+}
+
+pub fn encode(kind: Kind, text: &str, f: &Fields) -> Result<String, &'static str> {
     let get = |k: &str| f.get(k).map_or("", String::as_str);
     let required = |k: &str| {
-        get(k)
-            .trim()
-            .is_empty()
-            .then_some(())
-            .map_or(Ok(get(k)), |()| {
-                Err("Fill in the required fields for this QR type.")
-            })
+        if get(k).trim().is_empty() {
+            Err("Fill in the required fields for this QR type.")
+        } else {
+            Ok(get(k))
+        }
     };
     let link = || url(get("Website URL"));
     let vc = |k| escaped(get(k), ";,");
     let mc = |k| escaped(get(k), ";:,");
     Ok(match kind {
-        "Text" => {
+        Kind::Text => {
             if text.is_empty() {
                 return Err("Enter the text to encode.");
             }
             text.to_owned()
         }
-        "Website" | "YouTube" => link()?,
-        "Phone" => format!("tel:{}", phone(get("Phone number"))?),
-        "SMS" => format!(
+        Kind::Website | Kind::YouTube => link()?,
+        Kind::Phone => format!("tel:{}", phone(get("Phone number"))?),
+        Kind::Sms => format!(
             "sms:{}?body={}",
             phone(get("Phone number"))?,
             percent(get("Message"))
         ),
-        "Email" => {
+        Kind::Email => {
             let addr = required("Email address")?.trim().to_owned();
             let (user, domain) = addr
                 .split_once('@')
@@ -222,7 +268,7 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
                 percent(get("Message"))
             )
         }
-        "Wi-Fi" => {
+        Kind::WiFi => {
             let ssid = escaped(required("Network name")?, ";:,\"");
             let auth = get("Security");
             let pass = match auth {
@@ -235,7 +281,7 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
                 get("Hidden network") == "Yes"
             )
         }
-        "Facebook" => match get("Action") {
+        Kind::Facebook => match get("Action") {
             "Profile" => link()?,
             "Share" => format!(
                 "https://www.facebook.com/sharer/sharer.php?u={}",
@@ -243,7 +289,7 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
             ),
             _ => return Err("Choose a Facebook action."),
         },
-        "Twitter" => {
+        Kind::Twitter => {
             let s = required("Profile URL or tweet")?;
             match get("Action") {
                 "Profile" => url(s)?,
@@ -251,7 +297,7 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
                 _ => return Err("Choose a Twitter / X action."),
             }
         }
-        "Location" => {
+        Kind::Location => {
             let (lat, lon) = (get("Latitude"), get("Longitude"));
             if lat.is_empty() && lon.is_empty() {
                 format!(
@@ -268,7 +314,7 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
                 format!("geo:{},{}", num(lat, 90.)?, num(lon, 180.)?)
             }
         }
-        "Event" => {
+        Kind::Event => {
             let title = escaped(required("Event title")?, ";,");
             let start = date(get("Start"))?;
             let end = date(get("End"))?;
@@ -280,16 +326,9 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
                 vc("Location")
             )
         }
-        "Cryptocurrency" => {
-            let (scheme, key) = match get("Currency") {
-                "Bitcoin" => ("bitcoin", "amount"),
-                "Bitcoin Cash" => ("bitcoincash", "amount"),
-                "Litecoin" => ("litecoin", "amount"),
-                "Solana" => ("solana", "amount"),
-                "Monero (XMR)" => ("monero", "tx_amount"),
-                "Ethereum" => ("ethereum", "value"),
-                _ => return Err("Choose a currency."),
-            };
+        Kind::Cryptocurrency => {
+            let currency = Currency::parse(get("Currency"))?;
+            let (scheme, key, precision) = currency.spec();
             let addr = required("Wallet address")?;
             let addr = addr.strip_prefix(&format!("{scheme}:")).unwrap_or(addr);
             if addr.is_empty() || !addr.bytes().all(|b| b.is_ascii_alphanumeric()) {
@@ -299,12 +338,6 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
             let a = get("Amount");
             if !a.is_empty() {
                 let (whole, frac) = a.split_once('.').unwrap_or((a, ""));
-                let precision = match scheme {
-                    "ethereum" => 18,
-                    "solana" => 9,
-                    "monero" => 12,
-                    _ => 8,
-                };
                 if whole.is_empty()
                     || frac.len() > precision
                     || !whole
@@ -314,8 +347,8 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
                 {
                     return Err("Enter a positive decimal amount with valid precision.");
                 }
-                let v = if scheme == "ethereum" {
-                    let n = format!("{whole}{frac:0<18}");
+                let v = if matches!(currency, Currency::Ethereum) {
+                    let n = format!("{whole}{frac:0<precision$}");
                     n.trim_start_matches('0').to_owned()
                 } else {
                     a.to_owned()
@@ -327,11 +360,11 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
             }
             uri
         }
-        "vCard" | "MeCard" => {
+        Kind::VCard | Kind::MeCard => {
             if get("First name").is_empty() && get("Last name").is_empty() {
                 return Err("Enter a contact name.");
             }
-            if kind == "vCard" {
+            if kind == Kind::VCard {
                 let version = get("Version");
                 if !["2.1", "3.0"].contains(&version) {
                     return Err("Choose a vCard version.");
@@ -396,7 +429,6 @@ pub fn encode(kind: &str, text: &str, f: &Fields) -> Result<String, &'static str
                 format!("{};;", parts.join(";"))
             }
         }
-        _ => return Err("Unknown QR type"),
     })
 }
 

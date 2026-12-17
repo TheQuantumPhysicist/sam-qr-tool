@@ -1,12 +1,12 @@
-use super::{Artwork, style::Style};
+use super::{
+    Artwork,
+    style::{self, Style},
+};
 use std::fmt::Write;
 
-fn rgb(color: &str) -> Result<String, &'static str> {
-    if !super::style::color_ok(color) {
-        return Err("Invalid color");
-    }
-    let raw = color.strip_prefix('#').ok_or("Invalid color")?;
-    let value = u32::from_str_radix(raw, 16).map_err(|_| "Invalid color")?;
+// Takes the bare hex digits hex() already validated.
+fn rgb(bare: &str) -> Result<String, &'static str> {
+    let value = u32::from_str_radix(bare, 16).map_err(|_| "Invalid color")?;
     Ok([16, 8, 0]
         .map(|s| format!("{:.7}", f64::from((value >> s) & 255) / 255.))
         .join(" "))
@@ -14,21 +14,20 @@ fn rgb(color: &str) -> Result<String, &'static str> {
 
 impl Artwork {
     // Classic print output: solid ink (first gradient color) on paper, white when transparent.
-    fn print_colors(&self, size: u32, style: &Style) -> Result<(String, String), &'static str> {
-        self.validate_size(size)?;
-        let ink = style.paint.color().to_owned();
-        let paper = style.paper.clone().unwrap_or_else(|| "#ffffff".into());
-        for color in [&ink, &paper] {
-            if !super::style::color_ok(color) {
-                return Err("Choose six-digit hexadecimal colors.");
-            }
-        }
+    // Ink and paper as bare hex digits, white when the paper is transparent.
+    fn print_colors(&self, style: &Style) -> Result<(String, String), &'static str> {
+        let ink = style::hex(style.paint.color())?.to_owned();
+        let paper = match &style.paper {
+            Some(paper) => style::hex(paper)?.to_owned(),
+            None => "#ffffff".into(),
+        };
         Ok((ink, paper))
     }
 
     // PDF and EPS print classic codes; gradients, shapes, and logos stay SVG/PNG features.
     pub fn eps(&self, size: u32, style: &Style) -> Result<String, &'static str> {
-        let (ink, paper) = self.print_colors(size, style)?;
+        self.validate_size(size)?;
+        let (ink, paper) = self.print_colors(style)?;
         let n = self.width();
         let mut out = format!(
             "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 {size} {size}\n%%LanguageLevel: 2\n%%EndComments\ngsave\n{size} {n} div dup scale\n{} setrgbcolor 0 0 {n} {n} rectfill\n{} setrgbcolor\n",
@@ -43,7 +42,8 @@ impl Artwork {
         Ok(out)
     }
     pub fn pdf(&self, size: u32, style: &Style) -> Result<String, &'static str> {
-        let (ink, paper) = self.print_colors(size, style)?;
+        self.validate_size(size)?;
+        let (ink, paper) = self.print_colors(style)?;
         let n = self.width();
         let scale =
             f64::from(size) / f64::from(u32::try_from(n).map_err(|_| "Invalid matrix width")?);

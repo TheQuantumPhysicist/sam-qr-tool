@@ -63,10 +63,15 @@ pub enum EyePaint {
     Solid(String),
 }
 
+pub enum LogoMode {
+    Overlay,
+    Excavate,
+}
+
 pub struct Logo {
     pub data: String,
     pub fraction: f64,
-    pub excavate: bool,
+    pub mode: LogoMode,
     pub bubble: Bubble,
 }
 
@@ -137,11 +142,12 @@ impl Style {
     }
 }
 
-// The single color validator for every rendered format (svg, pdf, eps).
-pub fn color_ok(color: &str) -> bool {
+// The single color validation owner for every rendered format (svg, pdf,
+// eps): validates once and returns the bare hex digits after the '#'.
+pub fn hex(color: &str) -> Result<&str, &'static str> {
     match color.strip_prefix('#') {
-        Some(rgb) => rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()),
-        None => false,
+        Some(rgb) if rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(rgb),
+        _ => Err("Choose six-digit hexadecimal colors."),
     }
 }
 
@@ -156,28 +162,26 @@ pub fn valid_logo(data: &str) -> Result<(), &'static str> {
 // Returns the fill attribute for a paint and any gradient definitions.
 pub fn paint_defs(paint: &Paint, total: usize) -> Result<(String, String), &'static str> {
     Ok(match paint {
-        Paint::Solid(color) if color_ok(color) => (format!(r#"fill="{color}""#), String::new()),
-        Paint::Solid(_) => return Err("Choose six-digit hexadecimal colors."),
+        Paint::Solid(color) => (format!(r##"fill="#{}""##, hex(color)?), String::new()),
         Paint::Gradient { from, to, kind } => {
-            if !color_ok(from) || !color_ok(to) {
-                return Err("Choose six-digit hexadecimal colors.");
-            }
+            let (from, to) = (hex(from)?, hex(to)?);
             let n = module_size(total);
-            let span = match kind {
-                GradientKind::Linear => format!(r#"x1="0" y1="0" x2="{n}" y2="{n}""#),
+            // One match decides both the element tag and its span.
+            let (tag, span) = match kind {
+                GradientKind::Linear => (
+                    "linearGradient",
+                    format!(r#"x1="0" y1="0" x2="{n}" y2="{n}""#),
+                ),
                 // A radial gradient centered on the code with a generous radius.
-                GradientKind::Radial => {
-                    format!(r#"cx="{}" cy="{}" r="{}""#, n / 2.0, n / 2.0, n * 0.7)
-                }
+                GradientKind::Radial => (
+                    "radialGradient",
+                    format!(r#"cx="{}" cy="{}" r="{}""#, n / 2.0, n / 2.0, n * 0.7),
+                ),
             };
             (
                 r#"fill="url(#body-paint)""#.into(),
                 format!(
-                    r#"<{tag} id="body-paint" gradientUnits="userSpaceOnUse" {span}><stop offset="0" stop-color="{from}"/><stop offset="1" stop-color="{to}"/></{tag}>"#,
-                    tag = match kind {
-                        GradientKind::Linear => "linearGradient",
-                        GradientKind::Radial => "radialGradient",
-                    }
+                    r##"<{tag} id="body-paint" gradientUnits="userSpaceOnUse" {span}><stop offset="0" stop-color="#{from}"/><stop offset="1" stop-color="#{to}"/></{tag}>"##
                 ),
             )
         }

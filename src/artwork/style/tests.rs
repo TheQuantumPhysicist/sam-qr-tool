@@ -64,7 +64,7 @@ fn logo_bounds() {
     let logo = Logo {
         data: "data:image/png;base64,AAAA".into(),
         fraction: 0.2,
-        excavate: true,
+        mode: LogoMode::Excavate,
         bubble: Bubble::None,
     };
     assert_eq!(logo.box_on(100), (40.0, 40.0, 20.0));

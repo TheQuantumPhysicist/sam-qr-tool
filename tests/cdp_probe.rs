@@ -2,9 +2,33 @@
 //! styled PNG through the scan flow, and asserts it decodes promptly.
 //! Usage: cdp-probe <http://host:port of chromium remote debugging> <site url>
 
-use chromiumoxide::Browser;
+use chromiumoxide::{Browser, Page};
 use futures::StreamExt as _;
 use std::time::{Duration, Instant};
+
+/// Polls a JS expression until it returns a non-empty string or the
+/// deadline passes; the single owner of the poll-with-deadline job.
+async fn wait_nonempty(
+    page: &Page,
+    deadline: Instant,
+    js: &str,
+    what: &str,
+) -> anyhow::Result<String> {
+    loop {
+        let value = page
+            .evaluate(js)
+            .await?
+            .into_value::<String>()
+            .unwrap_or_default();
+        if !value.trim().is_empty() {
+            return Ok(value);
+        }
+        if Instant::now() > deadline {
+            anyhow::bail!("{what} timed out");
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -32,17 +56,13 @@ async fn main() -> anyhow::Result<()> {
 
     // The wasm app populates the template picker at boot; race-safe wait.
     let boot = Instant::now() + Duration::from_secs(20);
-    loop {
-        let n = page
-            .evaluate("document.getElementById('templates').children.length")
-            .await?
-            .into_value::<u32>()?;
-        if n > 1 || Instant::now() > boot {
-            anyhow::ensure!(n > 1, "app boot timed out");
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    wait_nonempty(
+        &page,
+        boot,
+        "document.getElementById('templates').children.length > 1 ? 'booted' : ''",
+        "app boot",
+    )
+    .await?;
 
     // Generate a large styled code: diamond frame exercises the rotated
     // pass, 4096 px slider exercises the downscale path end to end.
@@ -61,26 +81,13 @@ async fn main() -> anyhow::Result<()> {
 
     // Wait until the generated PNG href exists and is a data URL.
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let href = page
-            .evaluate("document.getElementById('download-png')?.href || ''")
-            .await?
-            .into_value::<String>()
-            .unwrap_or_default();
-        let status = page
-            .evaluate("document.getElementById('export-status').textContent")
-            .await?
-            .into_value::<String>()
-            .unwrap_or_default();
-        if href.starts_with("data:image/png") || Instant::now() > deadline {
-            anyhow::ensure!(
-                href.starts_with("data:image/png"),
-                "generate timed out; status: {status:?}"
-            );
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    wait_nonempty(
+        &page,
+        deadline,
+        "document.getElementById('download-png')?.href.startsWith('data:image/png') ? 'exported' : ''",
+        "png export",
+    )
+    .await?;
 
     // Build a File from the exported PNG and hand it to the scan input,
     // the same path a real upload takes.
@@ -100,19 +107,21 @@ async fn main() -> anyhow::Result<()> {
 
     // The scan must finish on its own: no hang, no crash, a real decode.
     let deadline = Instant::now() + Duration::from_secs(60);
-    let result = loop {
-        let text = page
-            .evaluate("document.getElementById('scan-result').textContent")
-            .await?
-            .into_value::<String>()?;
-        let status = page
-            .evaluate("document.getElementById('scan-status').textContent")
-            .await?
-            .into_value::<String>()?;
-        if !text.trim().is_empty() {
-            break text;
-        }
-        if status.contains("Could not read") || Instant::now() > deadline {
+    let result = match wait_nonempty(
+        &page,
+        deadline,
+        "document.getElementById('scan-result').textContent",
+        "scan",
+    )
+    .await
+    {
+        Ok(text) => text,
+        Err(_) => {
+            let status = page
+                .evaluate("document.getElementById('scan-status').textContent")
+                .await?
+                .into_value::<String>()
+                .unwrap_or_default();
             let err = page
                 .evaluate("window.__err || '(console silent)'")
                 .await?
@@ -120,14 +129,15 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_default();
             anyhow::bail!("scan did not decode in time; status: {status:?}; console: {err:?}");
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
     };
 
+    // Round-trip equality is the one condition that actually proves the
+    // decode: it equals the payload typed in above and can fail.
     anyhow::ensure!(
-        result.contains("large upload") || !result.trim().is_empty(),
+        result.trim() == "e2e styled probe",
         "unexpected scan result: {result:?}"
     );
-    println!("E2E PASS: styled 4096 px upload decoded: {result:?}");
+    println!("E2E PASS: styled upload decoded: {result:?}");
     pump.abort();
     Ok(())
 }
